@@ -1,0 +1,31 @@
+/** WebSocket event names (docs/technical-spec.md §5). */
+export const WS_NAMESPACE = '/v1/ws';
+
+export const EVENTS = {
+  reservationCreated: 'reservation.created',
+  reservationUpdated: 'reservation.updated',
+  reservationCancelled: 'reservation.cancelled',
+  guestCheckedIn: 'guest.checked_in',
+  guestCheckedOut: 'guest.checked_out',
+  roomHousekeepingChanged: 'room.housekeeping_changed',
+  orderCreated: 'order.created',
+  orderUpdated: 'order.updated',
+  kotCreated: 'kot.created',
+  kotStatusChanged: 'kot.status_changed',
+  billPaid: 'bill.paid',
+  billPostedToRoom: 'bill.posted_to_room',
+  stockBelowReorder: 'stock.below_reorder',
+  approvalRequested: 'approval.requested',
+  approvalResolved: 'approval.resolved',
+  attendanceClocked: 'attendance.clocked',
+  settingsUpdated: 'settings.updated',
+  userUpdated: 'user.updated',
+} as const;
+export type EventName = (typeof EVENTS)[keyof typeof EVENTS];
+
+export interface RealtimeEvent<T = unknown> {
+  type: EventName;
+  id?: string;
+  changeNo?: string;
+  data: T;
+}

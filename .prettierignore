@@ -1,0 +1,6 @@
+node_modules
+dist
+out
+.expo
+apps/api/prisma/migrations
+package-lock.json

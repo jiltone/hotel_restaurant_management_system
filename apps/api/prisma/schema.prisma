@@ -1,0 +1,801 @@
+// Full data model from docs/technical-spec.md §3.
+// Conventions:
+// - UUID primary keys have no DB default: clients generate them (offline-safe).
+// - Money is Decimal(12,2) LKR. Quantities Decimal(12,3).
+// - Every synced table has change_no (from the global change_seq sequence) which a
+//   trigger bumps on UPDATE; clients pull "change_no > cursor" (see migration SQL).
+// - Things Prisma can't express (btree_gist, the double-booking exclusion constraint,
+//   the change_no trigger) live in hand-written SQL at the end of 0001_init.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────── Identity & settings ─────────────────────────
+
+enum UserRole {
+  owner
+  manager
+  reception
+  waiter
+  kitchen
+  inventory
+
+  @@map("user_role")
+}
+
+model Staff {
+  id            String    @id @db.Uuid
+  fullName      String    @map("full_name")
+  phone         String?
+  nic           String?
+  position      String?
+  hourlyRate    Decimal?  @map("hourly_rate") @db.Decimal(12, 2)
+  monthlySalary Decimal?  @map("monthly_salary") @db.Decimal(12, 2)
+  joinedOn      DateTime? @map("joined_on") @db.Date
+  archivedAt    DateTime? @map("archived_at") @db.Timestamptz
+  version       Int       @default(1)
+  changeNo      BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  users              User[]
+  shifts             Shift[]
+  attendance         Attendance[]
+  housekeepingTasks  HousekeepingTask[]
+
+  @@map("staff")
+}
+
+model User {
+  id           String    @id @db.Uuid
+  staffId      String?   @map("staff_id") @db.Uuid
+  username     String    @unique
+  passwordHash String    @map("password_hash")
+  pinHash      String?   @map("pin_hash")
+  role         UserRole
+  isActive     Boolean   @default(true) @map("is_active")
+  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz
+  version      Int       @default(1)
+  changeNo     BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  staff         Staff?         @relation(fields: [staffId], references: [id])
+  refreshTokens RefreshToken[]
+  auditEntries  AuditLog[]
+
+  @@map("users")
+}
+
+model Device {
+  id         String    @id @db.Uuid
+  name       String
+  kind       String // 'desktop' | 'mobile' (CHECK constraint in SQL)
+  lastSeenAt DateTime? @map("last_seen_at") @db.Timestamptz
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz
+  changeNo   BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  refreshTokens     RefreshToken[]
+  auditEntries      AuditLog[]
+  appliedOperations AppliedOperation[]
+  attendance        Attendance[]
+
+  @@map("devices")
+}
+
+/// Opaque refresh tokens, stored hashed. Rotated on every refresh; `familyId` groups a
+/// rotation chain so reuse of an old token revokes the whole chain.
+model RefreshToken {
+  id         String    @id @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  deviceId   String    @map("device_id") @db.Uuid
+  familyId   String    @map("family_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz
+  replacedBy String?   @map("replaced_by") @db.Uuid
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  user   User   @relation(fields: [userId], references: [id])
+  device Device @relation(fields: [deviceId], references: [id])
+
+  @@index([familyId])
+  @@index([deviceId])
+  @@map("refresh_tokens")
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  changeNo  BigInt   @default(dbgenerated("next_change_no()")) @map("change_no")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("settings")
+}
+
+model AuditLog {
+  id       BigInt   @id @default(autoincrement())
+  userId   String?  @map("user_id") @db.Uuid
+  deviceId String?  @map("device_id") @db.Uuid
+  action   String
+  entity   String
+  entityId String?  @map("entity_id")
+  before   Json?
+  after    Json?
+  reason   String?
+  at       DateTime @default(now()) @db.Timestamptz
+
+  user   User?   @relation(fields: [userId], references: [id])
+  device Device? @relation(fields: [deviceId], references: [id])
+
+  @@index([entity, entityId])
+  @@index([at])
+  @@map("audit_log")
+}
+
+enum ApprovalStatus {
+  pending
+  approved
+  rejected
+  cancelled
+
+  @@map("approval_status")
+}
+
+/// Requests for actions above a staff member's limit (voids, discounts, refunds).
+model Approval {
+  id          String         @id @db.Uuid
+  kind        String // 'order_item.void' | 'bill.discount' | 'folio_charge.void' | 'payment.refund' | ...
+  entity      String
+  entityId    String         @map("entity_id")
+  payload     Json
+  reason      String?
+  status      ApprovalStatus @default(pending)
+  requestedBy String         @map("requested_by") @db.Uuid
+  resolvedBy  String?        @map("resolved_by") @db.Uuid
+  resolvedAt  DateTime?      @map("resolved_at") @db.Timestamptz
+  changeNo    BigInt         @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([status])
+  @@map("approvals")
+}
+
+// ───────────────────────── Rooms & reservations ─────────────────────────
+
+model RoomType {
+  id          String    @id @db.Uuid
+  name        String
+  maxAdults   Int       @map("max_adults")
+  maxChildren Int       @default(0) @map("max_children")
+  baseRate    Decimal   @map("base_rate") @db.Decimal(12, 2)
+  description String?
+  archivedAt  DateTime? @map("archived_at") @db.Timestamptz
+  changeNo    BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  rooms            Room[]
+  ratePlans        RatePlan[]
+  reservationRooms ReservationRoom[]
+
+  @@map("room_types")
+}
+
+enum RoomStatus {
+  clean
+  dirty
+  inspected
+  out_of_order
+
+  @@map("room_status")
+}
+
+model Room {
+  id                 String     @id @db.Uuid
+  roomTypeId         String     @map("room_type_id") @db.Uuid
+  number             String     @unique
+  floorOrBlock       String?    @map("floor_or_block")
+  housekeepingStatus RoomStatus @default(clean) @map("housekeeping_status")
+  notes              String?
+  archivedAt         DateTime?  @map("archived_at") @db.Timestamptz
+  version            Int        @default(1)
+  changeNo           BigInt     @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  roomType          RoomType           @relation(fields: [roomTypeId], references: [id])
+  reservationRooms  ReservationRoom[]
+  housekeepingTasks HousekeepingTask[]
+
+  @@map("rooms")
+}
+
+model RatePlan {
+  id             String   @id @db.Uuid
+  roomTypeId     String   @map("room_type_id") @db.Uuid
+  name           String
+  mealPlan       String   @map("meal_plan") // RO | BB | HB | FB (CHECK in SQL)
+  validFrom      DateTime @map("valid_from") @db.Date
+  validTo        DateTime @map("valid_to") @db.Date
+  nightlyRate    Decimal  @map("nightly_rate") @db.Decimal(12, 2)
+  extraAdultRate Decimal  @default(0) @map("extra_adult_rate") @db.Decimal(12, 2)
+  extraChildRate Decimal  @default(0) @map("extra_child_rate") @db.Decimal(12, 2)
+  changeNo       BigInt   @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  roomType         RoomType          @relation(fields: [roomTypeId], references: [id])
+  reservationRooms ReservationRoom[]
+
+  @@map("rate_plans")
+}
+
+model Guest {
+  id            String    @id @db.Uuid
+  fullName      String    @map("full_name")
+  phone         String?
+  email         String?
+  country       String?
+  passportOrNic String?   @map("passport_or_nic")
+  dateOfBirth   DateTime? @map("date_of_birth") @db.Date
+  notes         String?
+  changeNo      BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  reservations Reservation[]
+
+  @@index([fullName])
+  @@index([phone])
+  @@map("guests")
+}
+
+enum ReservationStatus {
+  tentative
+  confirmed
+  checked_in
+  checked_out
+  cancelled
+  no_show
+
+  @@map("reservation_status")
+}
+
+model Reservation {
+  id              String            @id @db.Uuid
+  code            String            @unique
+  primaryGuestId  String            @map("primary_guest_id") @db.Uuid
+  source          String
+  externalRef     String?           @map("external_ref")
+  status          ReservationStatus @default(confirmed)
+  arrival         DateTime          @db.Date
+  departure       DateTime          @db.Date
+  adults          Int
+  children        Int               @default(0)
+  specialRequests String?           @map("special_requests")
+  createdBy       String?           @map("created_by") @db.Uuid
+  version         Int               @default(1)
+  changeNo        BigInt            @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  primaryGuest Guest             @relation(fields: [primaryGuestId], references: [id])
+  rooms        ReservationRoom[]
+  folio        Folio?
+  orders       Order[]
+
+  @@index([arrival, departure])
+  @@index([status])
+  @@map("reservations")
+}
+
+/// `stay` is a generated daterange [start_date, end_date) used by the exclusion
+/// constraint that prevents double-booking a physical room (see migration SQL).
+model ReservationRoom {
+  id            String                    @id @db.Uuid
+  reservationId String                    @map("reservation_id") @db.Uuid
+  roomId        String?                   @map("room_id") @db.Uuid
+  roomTypeId    String                    @map("room_type_id") @db.Uuid
+  ratePlanId    String?                   @map("rate_plan_id") @db.Uuid
+  nightlyRate   Decimal                   @map("nightly_rate") @db.Decimal(12, 2)
+  startDate     DateTime                  @map("start_date") @db.Date
+  endDate       DateTime                  @map("end_date") @db.Date
+  stay          Unsupported("daterange")? @default(dbgenerated("daterange(start_date, end_date, '[)'::text)")) // GENERATED ALWAYS (see migration)
+  changeNo      BigInt                    @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt     DateTime                  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime                  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  reservation Reservation @relation(fields: [reservationId], references: [id])
+  room        Room?       @relation(fields: [roomId], references: [id])
+  roomType    RoomType    @relation(fields: [roomTypeId], references: [id])
+  ratePlan    RatePlan?   @relation(fields: [ratePlanId], references: [id])
+
+  @@map("reservation_rooms")
+}
+
+// ───────────────────────── Folios & payments ─────────────────────────
+
+model Folio {
+  id            String   @id @db.Uuid
+  reservationId String?  @unique @map("reservation_id") @db.Uuid
+  status        String   @default("open") // open | settled | void
+  changeNo      BigInt   @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  reservation Reservation?   @relation(fields: [reservationId], references: [id])
+  charges     FolioCharge[]
+  payments    Payment[]
+  bills       Bill[]
+
+  @@map("folios")
+}
+
+model FolioCharge {
+  id            String    @id @db.Uuid
+  folioId       String    @map("folio_id") @db.Uuid
+  kind          String // room_night | restaurant | minibar | laundry | tour | other
+  description   String
+  quantity      Decimal   @default(1) @db.Decimal(10, 2)
+  unitPrice     Decimal   @map("unit_price") @db.Decimal(12, 2)
+  amount        Decimal   @db.Decimal(12, 2)
+  sourceOrderId String?   @map("source_order_id") @db.Uuid
+  serviceDate   DateTime  @map("service_date") @db.Date
+  voidedAt      DateTime? @map("voided_at") @db.Timestamptz
+  voidReason    String?   @map("void_reason")
+  createdBy     String?   @map("created_by") @db.Uuid
+  changeNo      BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  folio Folio @relation(fields: [folioId], references: [id])
+
+  @@index([folioId])
+  @@map("folio_charges")
+}
+
+enum PaymentMethod {
+  cash
+  card
+  bank_transfer
+  online
+  ota_prepaid
+
+  @@map("payment_method")
+}
+
+model Payment {
+  id         String        @id @db.Uuid
+  folioId    String?       @map("folio_id") @db.Uuid
+  billId     String?       @map("bill_id") @db.Uuid
+  method     PaymentMethod
+  amount     Decimal       @db.Decimal(12, 2) // negative = refund
+  currency   String        @default("LKR") @db.Char(3)
+  fxRate     Decimal?      @map("fx_rate") @db.Decimal(12, 4)
+  reference  String?
+  receivedBy String?       @map("received_by") @db.Uuid
+  receivedAt DateTime      @default(now()) @map("received_at") @db.Timestamptz
+  changeNo   BigInt        @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  folio Folio? @relation(fields: [folioId], references: [id])
+  bill  Bill?  @relation(fields: [billId], references: [id])
+
+  @@index([folioId])
+  @@index([billId])
+  @@map("payments")
+}
+
+// ───────────────────────── Restaurant POS ─────────────────────────
+
+model DiningTable {
+  id         String    @id @db.Uuid
+  label      String
+  seats      Int
+  area       String?
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz
+  changeNo   BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  orders Order[]
+
+  @@map("dining_tables")
+}
+
+model MenuCategory {
+  id             String   @id @db.Uuid
+  name           String
+  kitchenStation String?  @map("kitchen_station")
+  sortOrder      Int      @default(0) @map("sort_order")
+  changeNo       BigInt   @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  items MenuItem[]
+
+  @@map("menu_categories")
+}
+
+model MenuItem {
+  id           String    @id @db.Uuid
+  categoryId   String    @map("category_id") @db.Uuid
+  name         String
+  price        Decimal   @db.Decimal(12, 2)
+  isAvailable  Boolean   @default(true) @map("is_available")
+  taxInclusive Boolean   @default(false) @map("tax_inclusive")
+  archivedAt   DateTime? @map("archived_at") @db.Timestamptz
+  version      Int       @default(1)
+  changeNo     BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  category   MenuCategory       @relation(fields: [categoryId], references: [id])
+  modifiers  MenuItemModifier[]
+  orderItems OrderItem[]
+  recipe     Recipe[]
+
+  @@map("menu_items")
+}
+
+model MenuItemModifier {
+  id         String   @id @db.Uuid
+  menuItemId String   @map("menu_item_id") @db.Uuid
+  name       String
+  priceDelta Decimal  @default(0) @map("price_delta") @db.Decimal(12, 2)
+  changeNo   BigInt   @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id])
+
+  @@map("menu_item_modifiers")
+}
+
+enum OrderStatus {
+  open
+  sent
+  served
+  billed
+  void
+
+  @@map("order_status")
+}
+
+enum OrderType {
+  dine_in
+  room_service
+  takeaway
+  staff_meal
+
+  @@map("order_type")
+}
+
+model Order {
+  id            String      @id @db.Uuid
+  number        Int
+  businessDate  DateTime    @map("business_date") @db.Date
+  type          OrderType
+  tableId       String?     @map("table_id") @db.Uuid
+  reservationId String?     @map("reservation_id") @db.Uuid
+  covers        Int?
+  waiterId      String?     @map("waiter_id") @db.Uuid
+  status        OrderStatus @default(open)
+  notes         String?
+  version       Int         @default(1)
+  changeNo      BigInt      @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  table       DiningTable? @relation(fields: [tableId], references: [id])
+  reservation Reservation? @relation(fields: [reservationId], references: [id])
+  items       OrderItem[]
+  kots        Kot[]
+
+  @@unique([businessDate, number])
+  @@map("orders")
+}
+
+model OrderItem {
+  id           String    @id @db.Uuid
+  orderId      String    @map("order_id") @db.Uuid
+  menuItemId   String    @map("menu_item_id") @db.Uuid
+  nameSnapshot String    @map("name_snapshot")
+  unitPrice    Decimal   @map("unit_price") @db.Decimal(12, 2)
+  quantity     Int
+  modifiers    Json      @default("[]")
+  notes        String?
+  kotId        String?   @map("kot_id") @db.Uuid
+  voidedAt     DateTime? @map("voided_at") @db.Timestamptz
+  voidReason   String?   @map("void_reason")
+  changeNo     BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  order          Order           @relation(fields: [orderId], references: [id])
+  menuItem       MenuItem        @relation(fields: [menuItemId], references: [id])
+  kot            Kot?            @relation(fields: [kotId], references: [id])
+  billLines      BillOrderItem[]
+  stockMovements StockMovement[]
+
+  @@index([orderId])
+  @@map("order_items")
+}
+
+enum KotStatus {
+  new
+  preparing
+  ready
+  served
+  cancelled
+
+  @@map("kot_status")
+}
+
+model Kot {
+  id        String    @id @db.Uuid
+  orderId   String    @map("order_id") @db.Uuid
+  station   String
+  status    KotStatus @default(new)
+  printedAt DateTime? @map("printed_at") @db.Timestamptz
+  readyAt   DateTime? @map("ready_at") @db.Timestamptz
+  changeNo  BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  order Order       @relation(fields: [orderId], references: [id])
+  items OrderItem[]
+
+  @@index([station, status])
+  @@map("kots")
+}
+
+model Bill {
+  id             String   @id @db.Uuid
+  number         String   @unique
+  subtotal       Decimal  @db.Decimal(12, 2)
+  discount       Decimal  @default(0) @db.Decimal(12, 2)
+  discountReason String?  @map("discount_reason")
+  serviceCharge  Decimal  @default(0) @map("service_charge") @db.Decimal(12, 2)
+  taxes          Json     @default("{}")
+  total          Decimal  @db.Decimal(12, 2)
+  status         String   @default("open") // open | paid | posted_to_room | void
+  folioId        String?  @map("folio_id") @db.Uuid
+  createdBy      String?  @map("created_by") @db.Uuid
+  changeNo       BigInt   @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  folio    Folio?          @relation(fields: [folioId], references: [id])
+  lines    BillOrderItem[]
+  payments Payment[]
+
+  @@map("bills")
+}
+
+/// Many-to-many between bills and order items; supports merge and split.
+model BillOrderItem {
+  billId      String   @map("bill_id") @db.Uuid
+  orderItemId String   @map("order_item_id") @db.Uuid
+  quantity    Int
+  changeNo    BigInt   @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  bill      Bill      @relation(fields: [billId], references: [id])
+  orderItem OrderItem @relation(fields: [orderItemId], references: [id])
+
+  @@id([billId, orderItemId])
+  @@map("bill_orders")
+}
+
+// ───────────────────────── Inventory ─────────────────────────
+
+model Supplier {
+  id         String    @id @db.Uuid
+  name       String
+  phone      String?
+  address    String?
+  notes      String?
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz
+  changeNo   BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  stockItems     StockItem[]
+  purchaseOrders PurchaseOrder[]
+
+  @@map("suppliers")
+}
+
+model StockItem {
+  id                  String    @id @db.Uuid
+  name                String
+  category            String // kitchen | bar | housekeeping | maintenance
+  unit                String // kg | l | pcs
+  reorderLevel        Decimal   @default(0) @map("reorder_level") @db.Decimal(12, 3)
+  quantityOnHand      Decimal   @default(0) @map("quantity_on_hand") @db.Decimal(12, 3)
+  avgCost             Decimal?  @map("avg_cost") @db.Decimal(12, 2)
+  preferredSupplierId String?   @map("preferred_supplier_id") @db.Uuid
+  archivedAt          DateTime? @map("archived_at") @db.Timestamptz
+  version             Int       @default(1)
+  changeNo            BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  preferredSupplier  Supplier?           @relation(fields: [preferredSupplierId], references: [id])
+  recipeLines        Recipe[]
+  movements          StockMovement[]
+  purchaseOrderLines PurchaseOrderLine[]
+
+  @@map("stock_items")
+}
+
+model Recipe {
+  menuItemId  String   @map("menu_item_id") @db.Uuid
+  stockItemId String   @map("stock_item_id") @db.Uuid
+  quantity    Decimal  @db.Decimal(12, 3)
+  changeNo    BigInt   @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  menuItem  MenuItem  @relation(fields: [menuItemId], references: [id])
+  stockItem StockItem @relation(fields: [stockItemId], references: [id])
+
+  @@id([menuItemId, stockItemId])
+  @@map("recipes")
+}
+
+enum MovementKind {
+  purchase
+  sale_consumption
+  adjustment
+  wastage
+  transfer
+  housekeeping_use
+
+  @@map("movement_kind")
+}
+
+/// Append-only stock ledger; on-hand = sum(delta).
+model StockMovement {
+  id                String       @id @db.Uuid
+  stockItemId       String       @map("stock_item_id") @db.Uuid
+  kind              MovementKind
+  delta             Decimal      @db.Decimal(12, 3)
+  unitCost          Decimal?     @map("unit_cost") @db.Decimal(12, 2)
+  sourceOrderItemId String?      @map("source_order_item_id") @db.Uuid
+  sourcePoId        String?      @map("source_po_id") @db.Uuid
+  reason            String?
+  createdBy         String?      @map("created_by") @db.Uuid
+  changeNo          BigInt       @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  stockItem       StockItem      @relation(fields: [stockItemId], references: [id])
+  sourceOrderItem OrderItem?     @relation(fields: [sourceOrderItemId], references: [id])
+  sourcePo        PurchaseOrder? @relation(fields: [sourcePoId], references: [id])
+
+  @@index([stockItemId, createdAt])
+  @@map("stock_movements")
+}
+
+model PurchaseOrder {
+  id         String    @id @db.Uuid
+  supplierId String    @map("supplier_id") @db.Uuid
+  status     String    @default("draft") // draft | ordered | partially_received | received | cancelled
+  expectedOn DateTime? @map("expected_on") @db.Date
+  total      Decimal?  @db.Decimal(12, 2)
+  createdBy  String?   @map("created_by") @db.Uuid
+  changeNo   BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  supplier  Supplier            @relation(fields: [supplierId], references: [id])
+  lines     PurchaseOrderLine[]
+  movements StockMovement[]
+
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderLine {
+  id               String   @id @db.Uuid
+  purchaseOrderId  String   @map("purchase_order_id") @db.Uuid
+  stockItemId      String   @map("stock_item_id") @db.Uuid
+  quantityOrdered  Decimal  @map("quantity_ordered") @db.Decimal(12, 3)
+  quantityReceived Decimal  @default(0) @map("quantity_received") @db.Decimal(12, 3)
+  unitCost         Decimal  @map("unit_cost") @db.Decimal(12, 2)
+  changeNo         BigInt   @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id])
+  stockItem     StockItem     @relation(fields: [stockItemId], references: [id])
+
+  @@map("purchase_order_lines")
+}
+
+// ───────────────────────── Staff & operations ─────────────────────────
+
+model Shift {
+  id        String   @id @db.Uuid
+  staffId   String   @map("staff_id") @db.Uuid
+  startsAt  DateTime @map("starts_at") @db.Timestamptz
+  endsAt    DateTime @map("ends_at") @db.Timestamptz
+  roleNote  String?  @map("role_note")
+  changeNo  BigInt   @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  staff Staff @relation(fields: [staffId], references: [id])
+
+  @@index([staffId, startsAt])
+  @@map("shifts")
+}
+
+model Attendance {
+  id        String    @id @db.Uuid
+  staffId   String    @map("staff_id") @db.Uuid
+  clockIn   DateTime  @map("clock_in") @db.Timestamptz
+  clockOut  DateTime? @map("clock_out") @db.Timestamptz
+  deviceId  String?   @map("device_id") @db.Uuid
+  editedBy  String?   @map("edited_by") @db.Uuid
+  note      String?
+  changeNo  BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  staff  Staff   @relation(fields: [staffId], references: [id])
+  device Device? @relation(fields: [deviceId], references: [id])
+
+  @@index([staffId, clockIn])
+  @@map("attendance")
+}
+
+model HousekeepingTask {
+  id          String    @id @db.Uuid
+  roomId      String    @map("room_id") @db.Uuid
+  task        String // checkout_clean | stayover_service | deep_clean | repair
+  assignedTo  String?   @map("assigned_to") @db.Uuid
+  status      String    @default("pending") // pending | in_progress | done | inspected
+  dueDate     DateTime  @map("due_date") @db.Date
+  completedAt DateTime? @map("completed_at") @db.Timestamptz
+  notes       String?
+  changeNo    BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  room     Room   @relation(fields: [roomId], references: [id])
+  assignee Staff? @relation(fields: [assignedTo], references: [id])
+
+  @@index([dueDate, status])
+  @@map("housekeeping_tasks")
+}
+
+// ───────────────────────── Sync support ─────────────────────────
+
+/// Idempotency record for every mutating request carrying an Idempotency-Key.
+model AppliedOperation {
+  opId       String   @id @map("op_id") @db.Uuid
+  deviceId   String?  @map("device_id") @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  method     String
+  path       String
+  statusCode Int      @map("status_code")
+  result     Json
+  appliedAt  DateTime @default(now()) @map("applied_at") @db.Timestamptz
+
+  device Device? @relation(fields: [deviceId], references: [id])
+
+  @@map("applied_operations")
+}

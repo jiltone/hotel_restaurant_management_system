@@ -1,0 +1,66 @@
+import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import { join } from 'node:path';
+import { Session } from './session';
+
+let win: BrowserWindow | null = null;
+let session: Session;
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    minWidth: 1024,
+    minHeight: 680,
+    title: 'Thattagala Ella — Management',
+    show: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.once('ready-to-show', () => win?.show());
+
+  // External links open in the browser; the app window never navigates away.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+
+  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL);
+  else void win.loadFile(join(__dirname, '../renderer/index.html'));
+}
+
+const send = (channel: string, payload?: unknown) => win?.webContents.send(channel, payload);
+
+app.whenReady().then(() => {
+  session = new Session(send);
+
+  ipcMain.handle('config:get', () => session.getConfig());
+  ipcMain.handle('config:set', (_e, patch) => session.setConfig(sanitizeConfig(patch)));
+  ipcMain.handle('auth:session', () => session.restore());
+  ipcMain.handle('auth:login', (_e, { username, password }) => session.login(String(username), String(password)));
+  ipcMain.handle('auth:pin', (_e, { username, pin }) => session.pin(String(username), String(pin)));
+  ipcMain.handle('auth:logout', () => session.logout());
+  ipcMain.handle('api:request', (_e, req) => session.request(req));
+  ipcMain.handle('connection:get', () => session.getStatus());
+
+  createWindow();
+  session.startHealthChecks();
+});
+
+app.on('window-all-closed', () => {
+  session?.stop();
+  app.quit();
+});
+
+function sanitizeConfig(patch: unknown) {
+  const p = (patch ?? {}) as Record<string, unknown>;
+  const out: { apiUrl?: string; deviceName?: string } = {};
+  if (typeof p.apiUrl === 'string' && /^https?:\/\/.+/.test(p.apiUrl)) out.apiUrl = p.apiUrl.trim();
+  if (typeof p.deviceName === 'string' && p.deviceName.trim()) out.deviceName = p.deviceName.trim().slice(0, 100);
+  return out;
+}

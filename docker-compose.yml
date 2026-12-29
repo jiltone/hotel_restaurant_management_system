@@ -1,0 +1,19 @@
+services:
+  pg:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: tev
+      POSTGRES_PASSWORD: tev_dev_password
+      POSTGRES_DB: tev
+    ports: ['5432:5432']
+    volumes: ['pgdata:/var/lib/postgresql/data']
+  pg_test:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: tev
+      POSTGRES_PASSWORD: tev_dev_password
+      POSTGRES_DB: tev_test
+    ports: ['5433:5432']
+    tmpfs: ['/var/lib/postgresql/data']
+volumes:
+  pgdata:

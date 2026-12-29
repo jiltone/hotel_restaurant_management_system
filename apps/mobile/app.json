@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "Thattagala Ella Owner",
+    "slug": "tev-owner",
+    "scheme": "tevowner",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "plugins": ["expo-router", "expo-secure-store"],
+    "web": { "bundler": "metro", "output": "single" },
+    "experiments": { "typedRoutes": false }
+  }
+}

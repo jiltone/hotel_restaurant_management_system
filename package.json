@@ -1,0 +1,30 @@
+{
+  "name": "tev-hms",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "db:up": "docker compose up -d pg pg_test",
+    "db:down": "docker compose down",
+    "db:migrate": "npm run migrate -w @tev/api",
+    "db:seed": "npm run seed -w @tev/api",
+    "dev:api": "npm run dev -w @tev/api",
+    "dev:desktop": "npm run dev -w @tev/desktop",
+    "dev:mobile": "npm run start -w @tev/mobile",
+    "test": "npm run test:e2e -w @tev/api",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "format": "prettier --write .",
+    "postinstall": "npm run build -w @tev/shared",
+    "dev:shared": "npm run dev -w @tev/shared"
+  },
+  "devDependencies": {
+    "prettier": "^3.3.3",
+    "typescript": "~5.6.3"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

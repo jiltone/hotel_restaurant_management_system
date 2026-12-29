@@ -1,0 +1,50 @@
+import type { AuthUser, RealtimeEvent } from '@tev/shared';
+
+export interface DesktopConfig {
+  apiUrl: string;
+  deviceId: string;
+  deviceName: string;
+}
+
+export interface ConnectionStatus {
+  api: 'online' | 'offline' | 'unknown';
+  socket: 'connected' | 'disconnected';
+  lastChecked: string | null;
+}
+
+export type IpcResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; status: number; message: string; details?: unknown };
+
+export interface ApiRequest {
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+  path: string;
+  body?: unknown;
+  query?: Record<string, string | number | boolean | undefined | null>;
+  idempotencyKey?: string;
+}
+
+/** Surface exposed to the renderer by the preload script (window.tev). */
+export interface TevBridge {
+  config: {
+    get(): Promise<DesktopConfig>;
+    set(patch: Partial<Pick<DesktopConfig, 'apiUrl' | 'deviceName'>>): Promise<DesktopConfig>;
+  };
+  auth: {
+    session(): Promise<AuthUser | null>;
+    login(username: string, password: string): Promise<IpcResult<AuthUser>>;
+    pin(username: string, pin: string): Promise<IpcResult<AuthUser>>;
+    logout(): Promise<void>;
+  };
+  api<T = unknown>(req: ApiRequest): Promise<IpcResult<T>>;
+  onEvent(cb: (e: RealtimeEvent) => void): () => void;
+  status(): Promise<ConnectionStatus>;
+  onStatus(cb: (s: ConnectionStatus) => void): () => void;
+  onSessionEnded(cb: () => void): () => void;
+}
+
+declare global {
+  interface Window {
+    tev: TevBridge;
+  }
+}
