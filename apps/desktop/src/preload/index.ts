@@ -23,6 +23,11 @@ const bridge: TevBridge = {
   status: () => ipcRenderer.invoke('connection:get'),
   onStatus: (cb) => subscribe('connection:status', cb),
   onSessionEnded: (cb) => subscribe('auth:ended', cb),
+  window: {
+    info: () => ipcRenderer.invoke('window:info'),
+    control: (action) => ipcRenderer.invoke('window:control', action),
+    onState: (cb) => subscribe('window:state', cb),
+  },
 };
 
 contextBridge.exposeInMainWorld('tev', bridge);

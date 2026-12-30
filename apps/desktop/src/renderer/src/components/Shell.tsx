@@ -18,6 +18,10 @@ import { NewReservation } from '../pages/frontdesk/NewReservation';
 import { ReservationDetail } from '../pages/frontdesk/ReservationDetail';
 import { Guests } from '../pages/frontdesk/Guests';
 import { Housekeeping } from '../pages/frontdesk/Housekeeping';
+import { initials } from '../pages/LockScreen';
+import { TrafficLights } from './TrafficLights';
+import { Icon } from './Icons';
+import logo from '../assets/logo-tag.png';
 
 interface NavItem {
   id: string;
@@ -60,7 +64,17 @@ const NAV: NavItem[] = [
 /** Realtime event types that change front-office data. */
 const PMS_EVENT = /^(reservation\.|guest\.|room\.|rooms\.|folio\.)/;
 
-export function Shell({ user, onSwitchUser, onSignOut }: { user: AuthUser; onSwitchUser: () => void; onSignOut: () => void }) {
+export function Shell({
+  user,
+  onLock,
+  onSwitchUser,
+  onSignOut,
+}: {
+  user: AuthUser;
+  onLock: () => void;
+  onSwitchUser: () => void;
+  onSignOut: () => void;
+}) {
   const items = useMemo(
     () => NAV.filter((n) => (n.area === null || can(user.role, n.area, 'read')) && (!n.visible || n.visible(user))),
     [user],
@@ -84,13 +98,30 @@ export function Shell({ user, onSwitchUser, onSignOut }: { user: AuthUser; onSwi
     [qc],
   );
 
+  // Ctrl+L / ⌘L locks the screen, like the Mac shortcut.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        onLock();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onLock]);
+
   const highlighted = current.parent ?? current.id;
+  const name = user.fullName ?? user.username;
+  const lockHint = navigator.platform.toLowerCase().includes('mac') ? '⌘L' : 'Ctrl+L';
   return (
     <NavContext.Provider value={nav}>
       <div className="shell">
         <aside className="sidebar no-print">
+          <div className="sidebar-top drag">
+            <TrafficLights />
+          </div>
           <div className="brand">
-            <div className="brand-mark">TE</div>
+            <img className="brand-logo" src={logo} alt="" />
             <div>
               <div className="brand-name">Thattagala Ella</div>
               <div className="brand-sub">Nature Villa</div>
@@ -104,7 +135,8 @@ export function Shell({ user, onSwitchUser, onSignOut }: { user: AuthUser; onSwi
                 <div className="nav-group">{group}</div>
                 {groupItems.map((i) => (
                   <button key={i.id} className={`nav-item ${i.id === highlighted ? 'active' : ''}`} onClick={() => nav.go(i.id)}>
-                    {i.label}
+                    <Icon name={i.id} />
+                    <span className="nav-label">{i.label}</span>
                     {i.phase ? <span className="soon">soon</span> : null}
                   </button>
                 ))}
@@ -113,15 +145,25 @@ export function Shell({ user, onSwitchUser, onSignOut }: { user: AuthUser; onSwi
           })}
         </aside>
         <div className="main">
-          <header className="topbar no-print">
+          <header className="topbar drag no-print">
             <ConnectionBanner />
             <div className="spacer" />
             <div className="who">
-              <div className="who-name">{user.fullName ?? user.username}</div>
-              <div className="who-role">{ROLE_LABELS[user.role]}</div>
+              <div className="who-text">
+                <div className="who-name">{name}</div>
+                <div className="who-role">{ROLE_LABELS[user.role]}</div>
+              </div>
+              <div className="avatar">{initials(name)}</div>
             </div>
-            <button className="btn btn-ghost" onClick={onSwitchUser}>Switch user</button>
-            <button className="btn btn-ghost" onClick={onSignOut}>Sign out</button>
+            <button className="btn btn-ghost btn-small" onClick={onLock} title={`Lock screen (${lockHint})`}>
+              <Icon name="lock" /> Lock
+            </button>
+            <button className="btn btn-ghost btn-small" onClick={onSwitchUser} title="Switch user">
+              <Icon name="switch" /> Switch
+            </button>
+            <button className="btn btn-ghost btn-small" onClick={onSignOut} title="Sign out">
+              <Icon name="signout" />
+            </button>
           </header>
           {/* key: remount the page when navigating to a different record */}
           <main className="content" key={`${current.id}:${JSON.stringify(page.params)}`}>

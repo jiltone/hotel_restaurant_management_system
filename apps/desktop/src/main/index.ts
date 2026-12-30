@@ -18,6 +18,11 @@ function createWindow() {
     title: 'Thattagala Ella — Management',
     show: false,
     autoHideMenuBar: true,
+    // macOS-style chrome: no OS title bar. On a Mac the native traffic lights stay
+    // (inset); elsewhere the app draws its own (see TrafficLights.tsx).
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+    trafficLightPosition: { x: 16, y: 18 },
+    backgroundColor: '#f5f5f7',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -26,6 +31,8 @@ function createWindow() {
     },
   });
   win.once('ready-to-show', () => win?.show());
+  const sendWindowState = () => send('window:state', { maximized: !!win?.isMaximized(), focused: !!win?.isFocused() });
+  for (const ev of ['maximize', 'unmaximize', 'focus', 'blur'] as const) win.on(ev as 'maximize', sendWindowState);
 
   // External links open in the browser; the app window never navigates away.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -51,6 +58,16 @@ app.whenReady().then(() => {
   ipcMain.handle('auth:logout', () => session.logout());
   ipcMain.handle('api:request', (_e, req) => session.request(req));
   ipcMain.handle('connection:get', () => session.getStatus());
+  ipcMain.handle('window:info', () => ({ platform: process.platform, maximized: !!win?.isMaximized(), focused: !!win?.isFocused() }));
+  ipcMain.handle('window:control', (_e, action) => {
+    if (!win) return;
+    if (action === 'close') win.close();
+    else if (action === 'minimize') win.minimize();
+    else if (action === 'toggle-maximize') {
+      if (win.isMaximized()) win.unmaximize();
+      else win.maximize();
+    }
+  });
 
   createWindow();
   session.startHealthChecks();

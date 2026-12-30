@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import logo from '../../assets/logo-tag.png';
 import {
   addDays,
   formatDate,
@@ -516,7 +517,8 @@ function Invoice({ folioId, onClose }: { folioId: string; onClose: () => void })
     <div className="overlay" onClick={onClose}>
       <div className="invoice print-area" onClick={(e) => e.stopPropagation()}>
         <div className="invoice-head">
-          <div>
+          <div className="invoice-brand">
+            <img className="invoice-logo" src={logo} alt="" />
             <h2>{d.propertyName}</h2>
           </div>
           <div className="right">

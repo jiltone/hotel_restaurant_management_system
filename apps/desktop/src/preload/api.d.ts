@@ -41,6 +41,17 @@ export interface TevBridge {
   status(): Promise<ConnectionStatus>;
   onStatus(cb: (s: ConnectionStatus) => void): () => void;
   onSessionEnded(cb: () => void): () => void;
+  window: {
+    info(): Promise<WindowInfo>;
+    control(action: 'close' | 'minimize' | 'toggle-maximize'): Promise<void>;
+    onState(cb: (s: Omit<WindowInfo, 'platform'>) => void): () => void;
+  };
+}
+
+export interface WindowInfo {
+  platform: string;
+  maximized: boolean;
+  focused: boolean;
 }
 
 declare global {

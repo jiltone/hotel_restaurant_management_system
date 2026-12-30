@@ -1,21 +1,26 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import type { AuthUser } from '@tev/shared';
-import { Login } from './pages/Login';
-import { PinSwitch } from './pages/PinSwitch';
+import { LockScreen, saveLastUser } from './pages/LockScreen';
 import { Shell } from './components/Shell';
 
-type View = { kind: 'loading' } | { kind: 'login' } | { kind: 'pin' } | { kind: 'app'; user: AuthUser };
+type View = { kind: 'loading' } | { kind: 'lock'; mode: 'password' | 'pin'; key: number } | { kind: 'app'; user: AuthUser };
 
 export function App() {
   const [view, setView] = useState<View>({ kind: 'loading' });
   const qc = useQueryClient();
+  const lock = (mode: 'password' | 'pin' = 'password') => setView({ kind: 'lock', mode, key: Date.now() });
 
   useEffect(() => {
-    window.tev.auth.session().then((u) => setView(u ? { kind: 'app', user: u } : { kind: 'login' }));
+    window.tev.auth.session().then((u) => {
+      if (u) {
+        saveLastUser(u);
+        setView({ kind: 'app', user: u });
+      } else lock();
+    });
     return window.tev.onSessionEnded(() => {
       qc.clear();
-      setView({ kind: 'login' });
+      lock();
     });
   }, [qc]);
 
@@ -24,27 +29,31 @@ export function App() {
     setView({ kind: 'app', user });
   };
 
+  const end = async (mode: 'password' | 'pin', forgetUser = false) => {
+    await window.tev.auth.logout();
+    qc.clear();
+    if (forgetUser) {
+      try {
+        localStorage.removeItem('tev.lastUser');
+      } catch {
+        /* ignore */
+      }
+    }
+    lock(mode);
+  };
+
   switch (view.kind) {
     case 'loading':
       return <div className="center muted">Loading…</div>;
-    case 'login':
-      return <Login onSignedIn={signedIn} onUsePin={() => setView({ kind: 'pin' })} />;
-    case 'pin':
-      return <PinSwitch onSignedIn={signedIn} onUsePassword={() => setView({ kind: 'login' })} />;
+    case 'lock':
+      return <LockScreen key={view.key} initialMode={view.mode} onSignedIn={signedIn} />;
     case 'app':
       return (
         <Shell
           user={view.user}
-          onSwitchUser={async () => {
-            await window.tev.auth.logout();
-            qc.clear();
-            setView({ kind: 'pin' });
-          }}
-          onSignOut={async () => {
-            await window.tev.auth.logout();
-            qc.clear();
-            setView({ kind: 'login' });
-          }}
+          onLock={() => void end('password')}
+          onSwitchUser={() => void end('pin', true)}
+          onSignOut={() => void end('password', true)}
         />
       );
   }
