@@ -39,6 +39,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
       if (msg.includes('23514') || msg.includes('check constraint'))
         return { statusCode: 400, error: 'BAD_REQUEST', message: 'A value is outside its allowed range' };
     }
+    if (e instanceof Prisma.PrismaClientUnknownRequestError) {
+      const msg = e.message ?? '';
+      if (msg.includes('23P01') || msg.includes('exclusion constraint') || msg.includes('reservation_rooms_no_double_booking'))
+        return conflict('That room is already booked for an overlapping stay');
+      if (msg.includes('23514') || msg.includes('check constraint'))
+        return { statusCode: 400, error: 'BAD_REQUEST', message: 'A value is outside its allowed range' };
+    }
     return { statusCode: 500, error: 'INTERNAL_SERVER_ERROR', message: 'Something went wrong' };
   }
 }

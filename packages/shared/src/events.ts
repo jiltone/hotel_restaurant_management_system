@@ -8,6 +8,9 @@ export const EVENTS = {
   guestCheckedIn: 'guest.checked_in',
   guestCheckedOut: 'guest.checked_out',
   roomHousekeepingChanged: 'room.housekeeping_changed',
+  roomsChanged: 'rooms.changed', // room types / rooms / rate plans edited
+  folioUpdated: 'folio.updated',
+  guestUpdated: 'guest.updated',
   orderCreated: 'order.created',
   orderUpdated: 'order.updated',
   kotCreated: 'kot.created',

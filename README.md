@@ -3,8 +3,22 @@
 Monorepo for the villa's management system: one API and database shared by a desktop app (reception, restaurant, kitchen) and a mobile app (owner).
 The full design is in [docs/technical-spec.md](docs/technical-spec.md).
 
-**Status:** Phase 1 (foundation) is done: database schema, sign-in, roles, devices, settings, audit log, and desktop and mobile apps that sign in.
-Modules from Phase 2 onwards show as "soon" in the apps.
+**Status:**
+- **Phase 1 (foundation) — done:** database schema, sign-in, roles, devices, settings, audit log, and desktop and mobile apps that sign in.
+- **Phase 2 (rooms & reservations) — done:** room types, rooms, rate plans, guests, availability, calendar, reservations (book, assign room, check-in, check-out, cancel, no-show), folios with charges, voids and payments (including foreign currency), invoices, housekeeping status and tasks, and the night audit.
+- Modules from Phase 3 onwards show as "soon" in the apps.
+
+### Phase 2 in the desktop app
+1. An owner or manager sets up **Admin → Room setup**: room types (with a base rate), rooms, and optional rate plans for seasons and meal plans.
+2. Reception uses the **Front office** pages:
+   - **Front desk:** today's arrivals, departures, room board and in-house guests.
+   - **Calendar:** rooms × dates. Click an empty cell to book that room.
+   - **New reservation:** dates → available rooms and rates → guest → details.
+   - **Reservation:** assign a room, then check in (the room must be clean or inspected). The page has the folio: add charges, record payments.
+   - **Check out:** shows the final bill first, then takes payment, frees the room, marks it dirty and creates a cleaning task.
+   - **Guests**, **Housekeeping**.
+3. Room nights, plus service charge, SSCL and VAT from **Settings**, are posted automatically by the **night audit**. It runs after `night_audit_time`, catches up missed nights, and never posts a night twice. It also runs at check-out, and from **Room setup → Run night audit now**.
+4. Only owners and managers can void charges, record refunds, or check a guest out with a balance due. Every one of these actions goes in the audit log.
 
 | Path | What it is |
 |---|---|
@@ -70,6 +84,9 @@ The tests apply migrations to the test database and empty it between tests. They
 | `CORS_ORIGINS` | Comma-separated browser origins allowed to call the API (the desktop and native mobile apps don't need this) |
 | `AUTH_RATE_LIMIT` | Login/PIN attempts per IP per minute (default 10) |
 | `SEED_OWNER_USERNAME`, `SEED_OWNER_PASSWORD` | Used once by `npm run db:seed` |
+| `NIGHT_AUDIT_DISABLED` | `true` turns off the automatic night-audit timer (it is always off in tests) |
+
+Desktop app (environment of the Electron process): `TEV_API_URL` sets the default API address. `TEV_USER_DATA` sets a separate profile folder (device id, saved session), for example for a second terminal on the same PC.
 
 ## How it fits together
 
@@ -85,6 +102,9 @@ The tests apply migrations to the test database and empty it between tests. They
 - **Retries:** every change request carries an `Idempotency-Key`. A replayed request returns the stored response instead of running twice. This is the base for the offline outbox in Phase 7.
 - **Sync groundwork:** every synced table has a `change_no` column that a database trigger bumps on update.
 - **Double-booking guard:** a PostgreSQL exclusion constraint on `reservation_rooms` rejects overlapping stays for the same room.
+  - Bookings, room moves, and reservation and invoice numbers (`TEV-26-0001`, `INV-26-0001`) are serialised with a Postgres advisory lock, so two terminals can't oversell a room type.
+- **Business dates:** stays and charges use plain dates in the property timezone (`Asia/Colombo`, from Settings). Departure is exclusive: a stay from 30/12 to 02/01 is 3 nights (30th, 31st, 1st).
+- **Money:** folios are append-only. Voiding marks a charge (and its service charge and tax lines) void with a reason instead of deleting it. Balance = charges − payments, with foreign-currency payments converted at the rate entered.
 - **Audit log:** admin changes are written to `audit_log` in the same transaction as the change, with secrets removed.
 - **Real time:** clients connect to `/v1/ws` with their access token and receive `event` messages (spec §5).
 

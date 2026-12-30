@@ -2,93 +2,133 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { can, ROLE_LABELS, type AuthUser, type PermissionArea } from '@tev/shared';
 import { ConnectionBanner } from './ConnectionBanner';
+import { NavContext, type Nav, type NavParams } from '../nav';
 import { Home } from '../pages/Home';
 import { Placeholder } from '../pages/Placeholder';
 import { Users } from '../pages/admin/Users';
 import { Devices } from '../pages/admin/Devices';
 import { SettingsPage } from '../pages/admin/Settings';
 import { AuditLog } from '../pages/admin/AuditLog';
+import { RoomSetup } from '../pages/admin/RoomSetup';
 import { StaffPage } from '../pages/Staff';
+import { FrontDesk } from '../pages/frontdesk/FrontDesk';
+import { Calendar } from '../pages/frontdesk/Calendar';
+import { Reservations } from '../pages/frontdesk/Reservations';
+import { NewReservation } from '../pages/frontdesk/NewReservation';
+import { ReservationDetail } from '../pages/frontdesk/ReservationDetail';
+import { Guests } from '../pages/frontdesk/Guests';
+import { Housekeeping } from '../pages/frontdesk/Housekeeping';
 
 interface NavItem {
   id: string;
   label: string;
   area: PermissionArea | null; // null = everyone
-  group: 'Operations' | 'Admin';
+  group: 'Front office' | 'Operations' | 'Admin';
   phase?: number;
+  /** Extra visibility rule on top of the permission area. */
+  visible?: (user: AuthUser) => boolean;
+  /** Reached from other pages, not listed in the sidebar. */
+  hidden?: boolean;
+  /** Sidebar item to highlight while this page is open. */
+  parent?: string;
   render: (user: AuthUser) => ReactElement;
 }
 
+const isManager = (u: AuthUser) => u.role === 'owner' || u.role === 'manager';
+
 const NAV: NavItem[] = [
   { id: 'home', label: 'Home', area: null, group: 'Operations', render: (u) => <Home user={u} /> },
-  { id: 'reservations', label: 'Reservations', area: 'reservations', group: 'Operations', phase: 2, render: () => <Placeholder title="Reservations & front desk" phase={2} /> },
-  { id: 'housekeeping', label: 'Housekeeping', area: 'housekeeping', group: 'Operations', phase: 2, render: () => <Placeholder title="Housekeeping board" phase={2} /> },
+  { id: 'front-desk', label: 'Front desk', area: 'reservations', group: 'Front office', render: () => <FrontDesk /> },
+  { id: 'calendar', label: 'Calendar', area: 'reservations', group: 'Front office', render: () => <Calendar /> },
+  { id: 'reservations', label: 'Reservations', area: 'reservations', group: 'Front office', render: () => <Reservations /> },
+  { id: 'guests', label: 'Guests', area: 'reservations', group: 'Front office', render: () => <Guests /> },
+  { id: 'housekeeping', label: 'Housekeeping', area: 'housekeeping', group: 'Front office', render: () => <Housekeeping /> },
+  { id: 'new-reservation', label: 'New reservation', area: 'reservations', group: 'Front office', hidden: true, parent: 'reservations', render: () => <NewReservation /> },
+  { id: 'reservation', label: 'Reservation', area: 'reservations', group: 'Front office', hidden: true, parent: 'reservations', render: (u) => <ReservationDetail user={u} /> },
   { id: 'pos', label: 'Restaurant POS', area: 'orders', group: 'Operations', phase: 3, render: () => <Placeholder title="Restaurant POS" phase={3} /> },
   { id: 'kitchen', label: 'Kitchen display', area: 'kots', group: 'Operations', phase: 3, render: () => <Placeholder title="Kitchen display (KOT)" phase={3} /> },
   { id: 'inventory', label: 'Inventory', area: 'inventory', group: 'Operations', phase: 4, render: () => <Placeholder title="Inventory & suppliers" phase={4} /> },
   { id: 'staff', label: 'Staff', area: 'staff', group: 'Operations', render: (u) => <StaffPage user={u} /> },
   { id: 'reports', label: 'Reports', area: 'reports', group: 'Operations', phase: 6, render: () => <Placeholder title="Reports" phase={6} /> },
+  { id: 'room-setup', label: 'Room setup', area: 'reservations', group: 'Admin', visible: isManager, render: () => <RoomSetup /> },
   { id: 'users', label: 'Users', area: 'admin', group: 'Admin', render: (u) => <Users me={u} /> },
   { id: 'devices', label: 'Devices', area: 'admin', group: 'Admin', render: () => <Devices /> },
   { id: 'settings', label: 'Settings', area: 'admin', group: 'Admin', render: () => <SettingsPage /> },
   { id: 'audit', label: 'Audit log', area: 'admin', group: 'Admin', render: () => <AuditLog /> },
 ];
 
-export function Shell({ user, onSwitchUser, onSignOut }: { user: AuthUser; onSwitchUser: () => void; onSignOut: () => void }) {
-  const items = useMemo(() => NAV.filter((n) => n.area === null || can(user.role, n.area, 'read')), [user.role]);
-  const [active, setActive] = useState('home');
-  const current = items.find((i) => i.id === active) ?? items[0];
-  const qc = useQueryClient();
+/** Realtime event types that change front-office data. */
+const PMS_EVENT = /^(reservation\.|guest\.|room\.|rooms\.|folio\.)/;
 
-  // Live updates: refresh cached lists when the server announces a change.
+export function Shell({ user, onSwitchUser, onSignOut }: { user: AuthUser; onSwitchUser: () => void; onSignOut: () => void }) {
+  const items = useMemo(
+    () => NAV.filter((n) => (n.area === null || can(user.role, n.area, 'read')) && (!n.visible || n.visible(user))),
+    [user],
+  );
+  const [page, setPage] = useState<{ id: string; params: NavParams }>(() => ({
+    id: items.some((i) => i.id === 'front-desk') ? 'front-desk' : 'home',
+    params: {},
+  }));
+  const current = items.find((i) => i.id === page.id) ?? items[0];
+  const qc = useQueryClient();
+  const nav: Nav = useMemo(() => ({ page: page.id, params: page.params, go: (id, params = {}) => setPage({ id, params }) }), [page]);
+
+  // Live updates: refresh cached data when the server announces a change.
   useEffect(
     () =>
       window.tev.onEvent((e) => {
         if (e.type === 'settings.updated') void qc.invalidateQueries({ queryKey: ['settings'] });
         if (e.type === 'user.updated') void qc.invalidateQueries({ queryKey: ['users'] });
+        if (PMS_EVENT.test(e.type)) void qc.invalidateQueries({ queryKey: ['pms'] });
       }),
     [qc],
   );
 
+  const highlighted = current.parent ?? current.id;
   return (
-    <div className="shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-mark">TE</div>
-          <div>
-            <div className="brand-name">Thattagala Ella</div>
-            <div className="brand-sub">Nature Villa</div>
+    <NavContext.Provider value={nav}>
+      <div className="shell">
+        <aside className="sidebar no-print">
+          <div className="brand">
+            <div className="brand-mark">TE</div>
+            <div>
+              <div className="brand-name">Thattagala Ella</div>
+              <div className="brand-sub">Nature Villa</div>
+            </div>
           </div>
+          {(['Front office', 'Operations', 'Admin'] as const).map((group) => {
+            const groupItems = items.filter((i) => i.group === group && !i.hidden);
+            if (!groupItems.length) return null;
+            return (
+              <nav key={group}>
+                <div className="nav-group">{group}</div>
+                {groupItems.map((i) => (
+                  <button key={i.id} className={`nav-item ${i.id === highlighted ? 'active' : ''}`} onClick={() => nav.go(i.id)}>
+                    {i.label}
+                    {i.phase ? <span className="soon">soon</span> : null}
+                  </button>
+                ))}
+              </nav>
+            );
+          })}
+        </aside>
+        <div className="main">
+          <header className="topbar no-print">
+            <ConnectionBanner />
+            <div className="spacer" />
+            <div className="who">
+              <div className="who-name">{user.fullName ?? user.username}</div>
+              <div className="who-role">{ROLE_LABELS[user.role]}</div>
+            </div>
+            <button className="btn btn-ghost" onClick={onSwitchUser}>Switch user</button>
+            <button className="btn btn-ghost" onClick={onSignOut}>Sign out</button>
+          </header>
+          {/* key: remount the page when navigating to a different record */}
+          <main className="content" key={`${current.id}:${JSON.stringify(page.params)}`}>
+            {current.render(user)}
+          </main>
         </div>
-        {(['Operations', 'Admin'] as const).map((group) => {
-          const groupItems = items.filter((i) => i.group === group);
-          if (!groupItems.length) return null;
-          return (
-            <nav key={group}>
-              <div className="nav-group">{group}</div>
-              {groupItems.map((i) => (
-                <button key={i.id} className={`nav-item ${i.id === current.id ? 'active' : ''}`} onClick={() => setActive(i.id)}>
-                  {i.label}
-                  {i.phase ? <span className="soon">soon</span> : null}
-                </button>
-              ))}
-            </nav>
-          );
-        })}
-      </aside>
-      <div className="main">
-        <header className="topbar">
-          <ConnectionBanner />
-          <div className="spacer" />
-          <div className="who">
-            <div className="who-name">{user.fullName ?? user.username}</div>
-            <div className="who-role">{ROLE_LABELS[user.role]}</div>
-          </div>
-          <button className="btn btn-ghost" onClick={onSwitchUser}>Switch user</button>
-          <button className="btn btn-ghost" onClick={onSignOut}>Sign out</button>
-        </header>
-        <main className="content">{current.render(user)}</main>
       </div>
-    </div>
+    </NavContext.Provider>
   );
 }

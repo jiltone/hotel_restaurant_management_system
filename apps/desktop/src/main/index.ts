@@ -2,6 +2,10 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { join } from 'node:path';
 import { Session } from './session';
 
+// Optional separate profile (device id, saved session, API URL) — e.g. a second terminal
+// on the same PC, or a test instance. Must be set before the app is ready.
+if (process.env.TEV_USER_DATA) app.setPath('userData', process.env.TEV_USER_DATA);
+
 let win: BrowserWindow | null = null;
 let session: Session;
 
