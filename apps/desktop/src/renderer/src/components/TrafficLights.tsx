@@ -16,7 +16,7 @@ export function TrafficLights() {
     return window.tev.window.onState((s) => setFocused(s.focused));
   }, []);
 
-  if (platform === null) return <div style={{ width: 52 }} />;
+  if (platform === null) return <div style={{ width: 86 }} />;
   if (platform === 'darwin') return <div style={{ width: 60 }} />;
 
   return (

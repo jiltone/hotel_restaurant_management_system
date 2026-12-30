@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { can, ROLE_LABELS, type AuthUser, type PermissionArea } from '@tev/shared';
 import { ConnectionBanner } from './ConnectionBanner';
+import { VersionLine } from './UpdateNotice';
 import { NavContext, type Nav, type NavParams } from '../nav';
 import { Home } from '../pages/Home';
 import { Placeholder } from '../pages/Placeholder';
@@ -24,17 +25,24 @@ import { Kitchen } from '../pages/pos/Kitchen';
 import { Bills } from '../pages/pos/Bills';
 import { MenuSetup } from '../pages/pos/MenuSetup';
 import { printKot } from '../pages/pos/common';
+import { Stock } from '../pages/inventory/Stock';
+import { PurchaseOrders } from '../pages/inventory/PurchaseOrders';
+import { NewStockCount, StockCounts } from '../pages/inventory/StockCounts';
+import { Recipes } from '../pages/inventory/Recipes';
+import { Suppliers } from '../pages/inventory/Suppliers';
 import type { KotDto } from '@tev/shared';
 import { initials } from '../pages/LockScreen';
 import { TrafficLights } from './TrafficLights';
 import { Icon } from './Icons';
 import logo from '../assets/logo-tag.png';
 
+const GROUPS = ['Front office', 'Restaurant', 'Inventory', 'Operations', 'Admin'] as const;
+
 interface NavItem {
   id: string;
   label: string;
   area: PermissionArea | null; // null = everyone
-  group: 'Front office' | 'Restaurant' | 'Operations' | 'Admin';
+  group: (typeof GROUPS)[number];
   phase?: number;
   /** Extra visibility rule on top of the permission area. */
   visible?: (user: AuthUser) => boolean;
@@ -60,7 +68,12 @@ const NAV: NavItem[] = [
   { id: 'order', label: 'Order', area: 'orders', group: 'Restaurant', hidden: true, parent: 'pos', render: (u) => <OrderPage user={u} /> },
   { id: 'kitchen', label: 'Kitchen display', area: 'kots', group: 'Restaurant', render: (u) => <Kitchen user={u} /> },
   { id: 'bills', label: 'Bills', area: 'orders', group: 'Restaurant', visible: (u) => can(u.role, 'orders', 'write'), render: (u) => <Bills user={u} /> },
-  { id: 'inventory', label: 'Inventory', area: 'inventory', group: 'Operations', phase: 4, render: () => <Placeholder title="Inventory & suppliers" phase={4} /> },
+  { id: 'inventory', label: 'Stock', area: 'inventory', group: 'Inventory', render: (u) => <Stock user={u} /> },
+  { id: 'purchase-orders', label: 'Purchase orders', area: 'inventory', group: 'Inventory', render: (u) => <PurchaseOrders user={u} /> },
+  { id: 'stock-counts', label: 'Stock counts', area: 'inventory', group: 'Inventory', render: (u) => <StockCounts user={u} /> },
+  { id: 'stock-count-new', label: 'New stock count', area: 'inventory', group: 'Inventory', hidden: true, parent: 'stock-counts', visible: (u) => can(u.role, 'inventory', 'write'), render: () => <NewStockCount /> },
+  { id: 'recipes', label: 'Recipes', area: 'inventory', group: 'Inventory', render: (u) => <Recipes user={u} /> },
+  { id: 'suppliers', label: 'Suppliers', area: 'inventory', group: 'Inventory', render: (u) => <Suppliers user={u} /> },
   { id: 'staff', label: 'Staff', area: 'staff', group: 'Operations', render: (u) => <StaffPage user={u} /> },
   { id: 'reports', label: 'Reports', area: 'reports', group: 'Operations', phase: 6, render: () => <Placeholder title="Reports" phase={6} /> },
   { id: 'room-setup', label: 'Room setup', area: 'reservations', group: 'Admin', visible: isManager, render: () => <RoomSetup /> },
@@ -75,6 +88,8 @@ const NAV: NavItem[] = [
 const PMS_EVENT = /^(reservation\.|guest\.|room\.|rooms\.|folio\.)/;
 /** …and restaurant data. */
 const POS_EVENT = /^(order\.|kot\.|bill\.|menu\.|tables\.)/;
+/** …and inventory (menu changes alter the recipe list). */
+const INV_EVENT = /^(stock\.|purchase_order\.|suppliers\.|menu\.)/;
 
 export function Shell({
   user,
@@ -93,7 +108,7 @@ export function Shell({
   );
   const [page, setPage] = useState<{ id: string; params: NavParams }>(() => ({
     // Land on the screen each role works from.
-    id: ['front-desk', 'pos', 'kitchen'].find((p) => items.some((i) => i.id === p)) ?? 'home',
+    id: ['front-desk', 'pos', 'kitchen', 'inventory'].find((p) => items.some((i) => i.id === p)) ?? 'home',
     params: {},
   }));
   const current = items.find((i) => i.id === page.id) ?? items[0];
@@ -108,6 +123,7 @@ export function Shell({
         if (e.type === 'user.updated') void qc.invalidateQueries({ queryKey: ['users'] });
         if (PMS_EVENT.test(e.type)) void qc.invalidateQueries({ queryKey: ['pms'] });
         if (POS_EVENT.test(e.type)) void qc.invalidateQueries({ queryKey: ['pos'] });
+        if (INV_EVENT.test(e.type)) void qc.invalidateQueries({ queryKey: ['inv'] });
       }),
     [qc],
   );
@@ -156,7 +172,7 @@ export function Shell({
               <div className="brand-sub">Nature Villa</div>
             </div>
           </div>
-          {(['Front office', 'Restaurant', 'Operations', 'Admin'] as const).map((group) => {
+          {GROUPS.map((group) => {
             const groupItems = items.filter((i) => i.group === group && !i.hidden);
             if (!groupItems.length) return null;
             return (
@@ -172,6 +188,7 @@ export function Shell({
               </nav>
             );
           })}
+          <VersionLine />
         </aside>
         <div className="main">
           <header className="topbar drag no-print">

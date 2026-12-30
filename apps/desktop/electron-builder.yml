@@ -1,0 +1,43 @@
+# Windows installer + auto-update from GitHub Releases.
+#   npm run dist -w @tev/desktop      → builds apps/desktop/release/*.exe (no upload)
+#   npm run release -w @tev/desktop   → builds and uploads to a GitHub Release (needs GH_TOKEN)
+# Or push a tag like v0.4.1 and the "Desktop release" GitHub Action does the release.
+appId: lk.thattagala-ella.desktop
+productName: Thattagala Ella
+copyright: Thattagala Ella Nature Villa
+
+directories:
+  output: release
+  buildResources: resources
+
+# The app code is bundled by electron-vite into out/. Only the packages under "dependencies"
+# (socket.io-client, electron-updater and what they need) are packed as node_modules.
+files:
+  - out/**
+  - package.json
+npmRebuild: false
+# Keep in step with the "electron" devDependency (it is hoisted to the root node_modules).
+electronVersion: 45.8.0
+asar: true
+
+win:
+  icon: resources/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: Thattagala-Ella-Setup-${version}.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Thattagala Ella
+  deleteAppDataOnUninstall: false
+
+publish:
+  provider: github
+  owner: jiltone
+  repo: hotel_restaurant_management_system
+  releaseType: release

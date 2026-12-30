@@ -13,6 +13,8 @@ export const settingsSchema = z.object({
   check_out_time: time,
   night_audit_time: time,
   discount_limit_pct: pct,
+  /** A stock count line differing from the system by more than this is flagged. */
+  stock_count_tolerance_pct: pct,
   timezone: z.string().min(1),
   currency: z.string().length(3),
   property_name: z.string().min(1).max(200),
@@ -31,6 +33,7 @@ export const DEFAULT_SETTINGS: Settings = {
   check_out_time: '11:00',
   night_audit_time: '02:00',
   discount_limit_pct: 10,
+  stock_count_tolerance_pct: 2,
   timezone: 'Asia/Colombo',
   currency: 'LKR',
   property_name: 'Thattagala Ella Nature Villa',

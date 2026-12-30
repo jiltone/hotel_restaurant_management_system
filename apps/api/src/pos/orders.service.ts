@@ -23,6 +23,7 @@ import type { AuthContext } from '../common/auth-context';
 import { PrismaService } from '../common/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { SettingsService } from '../settings/settings.service';
+import { StockEffects, StockService } from '../inventory/stock.service';
 import { D, fromDate, money, requireManager, toDate, type Tx } from '../pms/pms.util';
 import {
   billedQty,
@@ -48,6 +49,7 @@ export class OrdersService {
     private readonly audit: AuditService,
     private readonly realtime: RealtimeService,
     private readonly settings: SettingsService,
+    private readonly stock: StockService,
   ) {}
 
   async businessDate(tx: Tx | PrismaService = this.prisma) {
@@ -260,6 +262,7 @@ export class OrdersService {
 
   async voidItem(actor: AuthContext, orderId: string, itemId: string, reason: string | undefined) {
     let kotChanged: string | null = null;
+    const fx = new StockEffects();
     const dto = await this.prisma.$transaction(async (tx) => {
       const o = await this.load(tx, orderId);
       this.active(o);
@@ -274,6 +277,7 @@ export class OrdersService {
       }
       const why = reason?.trim() || 'Removed before sending';
       await tx.orderItem.update({ where: { id: itemId }, data: { voidedAt: new Date(), voidReason: why } });
+      if (item.stockDeductedAt) await this.stock.wasteVoidedLines(tx, [itemId], actor.userId, why, fx);
       if (item.kotId) {
         const left = await tx.orderItem.count({ where: { kotId: item.kotId, voidedAt: null } });
         if (!left) await tx.kot.update({ where: { id: item.kotId }, data: { status: 'cancelled' } });
@@ -286,6 +290,7 @@ export class OrdersService {
       );
       return this.dto(tx, orderId);
     });
+    await this.stock.publish(fx);
     this.announce('updated', dto);
     if (kotChanged) this.realtime.emit({ roles: [...POS_ALL] }, EVENTS.kotStatusChanged, await this.kotDto(this.prisma, kotChanged), kotChanged);
     return dto;
@@ -336,6 +341,7 @@ export class OrdersService {
   /** Cancels a whole order. Needs a manager once anything has gone to the kitchen. */
   async voidOrder(actor: AuthContext, orderId: string, reason: string | undefined) {
     const cancelled: string[] = [];
+    const fx = new StockEffects();
     const dto = await this.prisma.$transaction(async (tx) => {
       const o = await this.load(tx, orderId);
       this.active(o);
@@ -348,6 +354,8 @@ export class OrdersService {
       const why = reason?.trim() || 'Order cancelled';
       const now = new Date();
       await tx.orderItem.updateMany({ where: { orderId, voidedAt: null }, data: { voidedAt: now, voidReason: why } });
+      const cooked = live.filter((i) => i.stockDeductedAt).map((i) => i.id);
+      await this.stock.wasteVoidedLines(tx, cooked, actor.userId, why, fx);
       for (const k of o.kots.filter((k) => k.status !== 'served' && k.status !== 'cancelled')) {
         await tx.kot.update({ where: { id: k.id }, data: { status: 'cancelled' } });
         cancelled.push(k.id);
@@ -356,6 +364,7 @@ export class OrdersService {
       await this.audit.record({ actor, action: 'order.void', entity: 'orders', entityId: orderId, before: { status: o.status }, reason: why }, tx);
       return this.dto(tx, orderId);
     });
+    await this.stock.publish(fx);
     this.announce('updated', dto);
     for (const id of cancelled) this.realtime.emit({ roles: [...POS_ALL] }, EVENTS.kotStatusChanged, await this.kotDto(this.prisma, id), id);
     return dto;
@@ -378,16 +387,20 @@ export class OrdersService {
     // The kitchen moves tickets along; the floor may also mark food served.
     const allowed = can(actor.role, 'kots', 'write') || (status === 'served' && can(actor.role, 'orders', 'write'));
     if (!allowed) throw new ForbiddenException('You cannot change ticket status');
+    const fx = new StockEffects();
     const dto = await this.prisma.$transaction(async (tx) => {
       const k = await tx.kot.findUnique({ where: { id } });
       if (!k) throw new NotFoundException('Ticket not found');
       if (k.status === 'cancelled') throw new ConflictException('This ticket was cancelled');
       if (KOT_RANK[status] <= KOT_RANK[k.status as KotStatus]) throw new ConflictException(`Ticket is already ${k.status}`);
       await tx.kot.update({ where: { id }, data: { status, ...(status === 'ready' || (status === 'served' && !k.readyAt) ? { readyAt: new Date() } : {}) } });
+      // Spec §3.5: recipe stock leaves when cooking starts (or at the first later step if Start was skipped).
+      await this.stock.consumeForKot(tx, id, actor.userId, fx);
       await this.audit.record({ actor, action: 'kot.status', entity: 'kots', entityId: id, before: { status: k.status }, after: { status } }, tx);
       await this.refreshStatus(tx, k.orderId);
       return this.kotDto(tx, id);
     });
+    await this.stock.publish(fx);
     this.realtime.emit({ roles: [...POS_ALL] }, EVENTS.kotStatusChanged, dto, id);
     this.announce('updated', await this.dto(this.prisma, dto.orderId));
     return dto;

@@ -543,6 +543,8 @@ model OrderItem {
   kotId        String?   @map("kot_id") @db.Uuid
   voidedAt     DateTime? @map("voided_at") @db.Timestamptz
   voidReason   String?   @map("void_reason")
+  /// Set once the recipe's stock was deducted (when the kitchen started the ticket).
+  stockDeductedAt DateTime? @map("stock_deducted_at") @db.Timestamptz
   changeNo     BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
@@ -666,6 +668,7 @@ model StockItem {
   recipeLines        Recipe[]
   movements          StockMovement[]
   purchaseOrderLines PurchaseOrderLine[]
+  countLines         StockCountLine[]
 
   @@map("stock_items")
 }
@@ -705,6 +708,7 @@ model StockMovement {
   unitCost          Decimal?     @map("unit_cost") @db.Decimal(12, 2)
   sourceOrderItemId String?      @map("source_order_item_id") @db.Uuid
   sourcePoId        String?      @map("source_po_id") @db.Uuid
+  sourceCountId     String?      @map("source_count_id") @db.Uuid
   reason            String?
   createdBy         String?      @map("created_by") @db.Uuid
   changeNo          BigInt       @default(dbgenerated("next_change_no()")) @map("change_no")
@@ -713,17 +717,27 @@ model StockMovement {
   stockItem       StockItem      @relation(fields: [stockItemId], references: [id])
   sourceOrderItem OrderItem?     @relation(fields: [sourceOrderItemId], references: [id])
   sourcePo        PurchaseOrder? @relation(fields: [sourcePoId], references: [id])
+  sourceCount     StockCount?    @relation(fields: [sourceCountId], references: [id])
 
   @@index([stockItemId, createdAt])
+  @@index([sourceOrderItemId])
+  @@index([sourcePoId])
   @@map("stock_movements")
 }
 
 model PurchaseOrder {
   id         String    @id @db.Uuid
+  /// PO-YY-NNNN
+  number     String    @unique
   supplierId String    @map("supplier_id") @db.Uuid
   status     String    @default("draft") // draft | ordered | partially_received | received | cancelled
   expectedOn DateTime? @map("expected_on") @db.Date
   total      Decimal?  @db.Decimal(12, 2)
+  notes      String?
+  orderedAt  DateTime? @map("ordered_at") @db.Timestamptz
+  closedAt   DateTime? @map("closed_at") @db.Timestamptz
+  cancelReason String? @map("cancel_reason")
+  version    Int       @default(1)
   createdBy  String?   @map("created_by") @db.Uuid
   changeNo   BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
@@ -750,7 +764,42 @@ model PurchaseOrderLine {
   purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id])
   stockItem     StockItem     @relation(fields: [stockItemId], references: [id])
 
+  @@index([purchaseOrderId])
   @@map("purchase_order_lines")
+}
+
+/// A physical stock count. Each line's difference is posted as an adjustment movement.
+model StockCount {
+  id           String   @id @db.Uuid
+  /// SC-YY-NNNN
+  number       String   @unique
+  notes        String?
+  /// The tolerance in force when counted, so old counts keep their flags.
+  tolerancePct Decimal  @map("tolerance_pct") @db.Decimal(5, 2)
+  createdBy    String?  @map("created_by") @db.Uuid
+  changeNo     BigInt   @default(dbgenerated("next_change_no()")) @map("change_no")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  lines     StockCountLine[]
+  movements StockMovement[]
+
+  @@map("stock_counts")
+}
+
+model StockCountLine {
+  id          String   @id @db.Uuid
+  countId     String   @map("count_id") @db.Uuid
+  stockItemId String   @map("stock_item_id") @db.Uuid
+  expected    Decimal  @db.Decimal(12, 3)
+  counted     Decimal  @db.Decimal(12, 3)
+  /// Average cost at the time, for valuing the difference.
+  unitCost    Decimal? @map("unit_cost") @db.Decimal(12, 2)
+
+  count     StockCount @relation(fields: [countId], references: [id], onDelete: Cascade)
+  stockItem StockItem  @relation(fields: [stockItemId], references: [id])
+
+  @@unique([countId, stockItemId])
+  @@map("stock_count_lines")
 }
 
 // ───────────────────────── Staff & operations ─────────────────────────

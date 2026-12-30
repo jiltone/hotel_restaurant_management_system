@@ -12,6 +12,7 @@ const FIELDS: Field[] = [
   { key: 'sscl_pct', label: 'SSCL %', type: 'number' },
   { key: 'prices_tax_inclusive', label: 'Menu prices include tax', type: 'bool' },
   { key: 'discount_limit_pct', label: 'Discount limit % (above needs approval)', type: 'number' },
+  { key: 'stock_count_tolerance_pct', label: 'Stock count tolerance %', type: 'number', hint: 'Count lines further off than this are flagged' },
   { key: 'check_in_time', label: 'Check-in time', type: 'time' },
   { key: 'check_out_time', label: 'Check-out time', type: 'time' },
   { key: 'night_audit_time', label: 'Night audit time', type: 'time' },

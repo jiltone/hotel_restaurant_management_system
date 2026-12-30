@@ -7,7 +7,8 @@ The full design is in [docs/technical-spec.md](docs/technical-spec.md).
 - **Phase 1 (foundation) — done:** database schema, sign-in, roles, devices, settings, audit log, and desktop and mobile apps that sign in.
 - **Phase 2 (rooms & reservations) — done:** room types, rooms, rate plans, guests, availability, calendar, reservations (book, assign room, check-in, check-out, cancel, no-show), folios with charges, voids and payments (including foreign currency), invoices, housekeeping status and tasks, and the night audit.
 - **Phase 3 (restaurant POS) — done:** menu with modifiers and sold-out, tables, dine-in, takeaway and room-service orders, kitchen tickets (KOT) and kitchen display, KOT and receipt printing, and bills (split, merge, discount, pay, charge to room, void).
-- Modules from Phase 4 onwards show as "soon" in the apps.
+- **Phase 4 (inventory) — done:** stock items with weighted average cost, suppliers, recipes per menu item, automatic stock deduction from kitchen tickets, wastage / housekeeping use / cash purchases / adjustments, purchase orders with partial receiving, stock counts with a tolerance, and low-stock alerts.
+- Modules from Phase 5 onwards show as "soon" in the apps.
 
 ### Phase 2 in the desktop app
 1. An owner or manager sets up **Admin → Room setup**: room types (with a base rate), rooms, and optional rate plans for seasons and meal plans.
@@ -31,6 +32,17 @@ The full design is in [docs/technical-spec.md](docs/technical-spec.md).
 3. The kitchen uses **Restaurant → Kitchen display**: tickets turn amber after 10 minutes and red after 20. Use Start → Ready, and the floor marks them Served. Kitchen staff can mark items sold out.
 4. **Restaurant → Bills** lists the day's bills with totals for paid, charged to rooms and unpaid. Voiding a bill or refunding it needs a manager. Voiding a bill that was charged to a room also removes the folio charge.
 5. **Printing:** set it up per terminal with the **Printers** button on Tables & orders or the Kitchen display. Choose a receipt printer and a KOT printer, and the paper width (80 or 58 mm). If no printer is chosen, the Windows print dialog opens instead. Switch on **Auto-print new KOTs** on one terminal only, normally the kitchen PC; otherwise each ticket prints more than once.
+
+### Phase 4 in the desktop app
+The **Inventory** group is for owners, managers and the inventory role. Kitchen staff can see it but not change it.
+1. **Suppliers** come first, then **Stock → New item**. Each item has a name, a category (kitchen, bar, housekeeping or maintenance), a unit (kg, l, pcs…), a reorder level, a usual supplier, and optional opening stock with its cost. The unit is fixed once stock has moved.
+2. **Recipes:** list what one portion of each dish uses, in each item's unit (e.g. 0.2 kg rice). The page shows the food cost and the cost % of the price.
+3. **Automatic deduction:** stock for a recipe is taken out when the kitchen **starts** a ticket, or at its next step if Start was skipped. It is taken once per line, even if two screens press Start together. If a dish is voided after cooking started, its stock stays used and is filed as wastage. A dish voided before cooking uses nothing.
+4. **Stock → an item:** record wastage, housekeeping use, goods bought without a PO (e.g. cash at the market, with the price), or an adjustment. Wastage and adjustments need a reason. The item's history lists every movement and where it came from.
+5. **Purchase orders:** create a draft (it can add the supplier's low items for you), then **Mark as ordered**. **Receive delivery** takes what actually arrived at the invoice price, and deliveries can come in parts. You can cancel an order before anything arrives, or close it short after a partial delivery.
+6. **Stock counts → New count:** enter what is on the shelf. System quantities are hidden unless you choose to show them, and items left blank are not counted. Posting sets each counted item to the counted quantity with an adjustment. Lines further off than **Settings → Stock count tolerance %** (default 2%) are flagged, and the count keeps the difference in quantity and value.
+7. **Low stock:** an item at or below its reorder level is highlighted on Stock, counted on Home, and sent as a `stock.below_reorder` event. Push notifications to the owner's phone come in Phase 6.
+8. The stock ledger (`stock_movements`) is append-only: the database refuses edits and deletes. Mistakes are corrected with a new adjustment. On-hand may go negative if the kitchen uses stock that was never booked in; the next count fixes it.
 
 | Path | What it is |
 |---|---|
@@ -73,6 +85,27 @@ npm run dev:mobile     # Expo dev server; scan the QR code with Expo Go, or pres
 - **Mobile:** points at the dev machine's LAN IP on port 4000 automatically when run through Expo.
   - Change the address with "Server address" on the sign-in screen.
   - For the web preview, add `http://localhost:8081` to `CORS_ORIGINS` in `apps/api/.env`.
+
+## Desktop installer and updates
+
+```bash
+npm run dist -w @tev/desktop     # builds apps/desktop/release/Thattagala-Ella-Setup-<version>.exe
+```
+
+- **Install:** run the setup .exe on each reception, restaurant or kitchen PC. It adds Desktop and Start-menu shortcuts.
+  - On the first sign-in screen, open **Server** and enter the API server's address (e.g. `http://192.168.1.10:4000/v1`).
+  - The installer isn't code-signed, so Windows SmartScreen may say "Windows protected your PC". Choose **More info → Run anyway**.
+- **Updates come from GitHub Releases.**
+  - The installed app checks for a new release a few seconds after it starts, and again every 4 hours.
+  - It downloads the update in the background, then shows **Update ready → Restart now**.
+  - If staff pick **Later**, the update installs the next time the app closes.
+  - The sidebar foot shows the version, with a **Check for updates** link.
+- **To publish a new version:**
+  1. Raise `"version"` in `apps/desktop/package.json` (e.g. `0.4.0` → `0.4.1`) and commit.
+  2. Run `git tag v0.4.1` and `git push origin main v0.4.1`.
+  3. The **Desktop release** GitHub Action (`.github/workflows/desktop-release.yml`) builds the installer and publishes the release. Every installed PC then updates itself.
+  - To publish from this PC instead, run `npm run release -w @tev/desktop` with a GitHub token in `GH_TOKEN`.
+- Updates only replace the app. The database lives on the API server, and each PC's sign-in, printer and server settings are kept.
 
 ## Tests and checks
 

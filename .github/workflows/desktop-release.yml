@@ -1,0 +1,42 @@
+# Builds the Windows desktop installer and publishes it as a GitHub Release.
+# Installed apps check this repo's latest release and update themselves.
+#
+# To release: bump "version" in apps/desktop/package.json, commit, then
+#   git tag v0.4.1 && git push origin v0.4.1
+name: Desktop release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check tag matches app version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          v=$(node -p "require('./apps/desktop/package.json').version")
+          if [ "v$v" != "${GITHUB_REF_NAME}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match apps/desktop/package.json version $v" >&2
+            exit 1
+          fi
+
+      - run: npm ci
+
+      - name: Build and publish installer
+        run: npm run release -w @tev/desktop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

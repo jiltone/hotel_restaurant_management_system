@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { join } from 'node:path';
 import { Session } from './session';
 import { getPrinterConfig, listPrinters, printHtml, setPrinterConfig } from './print';
+import { Updater } from './updater';
 
 // Optional separate profile (device id, saved session, API URL) — e.g. a second terminal
 // on the same PC, or a test instance. Must be set before the app is ready.
@@ -9,6 +10,15 @@ if (process.env.TEV_USER_DATA) app.setPath('userData', process.env.TEV_USER_DATA
 
 let win: BrowserWindow | null = null;
 let session: Session;
+let updater: Updater;
+
+// One copy per PC: a second launch focuses the window that is already open.
+if (!app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', () => {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.focus();
+});
 
 function createWindow() {
   win = new BrowserWindow({
@@ -75,11 +85,19 @@ app.whenReady().then(() => {
   ipcMain.handle('print:config-set', (_e, patch) => setPrinterConfig(patch));
   ipcMain.handle('print:html', (_e, { html, kind }) => printHtml(html, kind));
 
+  updater = new Updater(send);
+  ipcMain.handle('update:state', () => updater.getState());
+  ipcMain.handle('update:check', () => updater.check());
+  ipcMain.handle('update:install', () => updater.install());
+
   createWindow();
   session.startHealthChecks();
+  // Give the window a moment to load before the first update check.
+  setTimeout(() => updater.start(), 5000);
 });
 
 app.on('window-all-closed', () => {
+  updater?.stop();
   session?.stop();
   app.quit();
 });

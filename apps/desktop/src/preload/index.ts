@@ -34,6 +34,12 @@ const bridge: TevBridge = {
     setConfig: (patch) => ipcRenderer.invoke('print:config-set', patch),
     html: (html, kind) => ipcRenderer.invoke('print:html', { html, kind }),
   },
+  update: {
+    state: () => ipcRenderer.invoke('update:state'),
+    check: () => ipcRenderer.invoke('update:check'),
+    install: () => ipcRenderer.invoke('update:install'),
+    onState: (cb) => subscribe('update:state', cb),
+  },
 };
 
 contextBridge.exposeInMainWorld('tev', bridge);

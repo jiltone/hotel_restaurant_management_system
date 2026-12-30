@@ -21,6 +21,9 @@ export const EVENTS = {
   menuChanged: 'menu.changed', // categories / items / modifiers / availability
   tablesChanged: 'tables.changed',
   stockBelowReorder: 'stock.below_reorder',
+  stockChanged: 'stock.changed', // items added/edited, movements, counts, recipes
+  purchaseOrderUpdated: 'purchase_order.updated',
+  suppliersChanged: 'suppliers.changed',
   approvalRequested: 'approval.requested',
   approvalResolved: 'approval.resolved',
   attendanceClocked: 'attendance.clocked',

@@ -166,6 +166,7 @@ export class Session {
     });
     this.socket.on('connect', () => this.setStatus({ socket: 'connected' }));
     this.socket.on('disconnect', () => this.setStatus({ socket: 'disconnected' }));
+    this.socket.on('connect_error', (e) => console.warn('[realtime] connect failed:', e.message));
     this.socket.on('event', (e) => this.emit('realtime:event', e));
     this.socket.on('unauthorized', () => void this.refresh());
   }

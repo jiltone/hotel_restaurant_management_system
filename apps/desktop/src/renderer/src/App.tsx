@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import type { AuthUser } from '@tev/shared';
 import { LockScreen, saveLastUser } from './pages/LockScreen';
 import { Shell } from './components/Shell';
+import { UpdateNotice } from './components/UpdateNotice';
 
 type View = { kind: 'loading' } | { kind: 'lock'; mode: 'password' | 'pin'; key: number } | { kind: 'app'; user: AuthUser };
 
@@ -42,19 +43,28 @@ export function App() {
     lock(mode);
   };
 
-  switch (view.kind) {
-    case 'loading':
-      return <div className="center muted">Loading…</div>;
-    case 'lock':
-      return <LockScreen key={view.key} initialMode={view.mode} onSignedIn={signedIn} />;
-    case 'app':
-      return (
-        <Shell
-          user={view.user}
-          onLock={() => void end('password')}
-          onSwitchUser={() => void end('pin', true)}
-          onSignOut={() => void end('password', true)}
-        />
-      );
+  return (
+    <>
+      {renderView()}
+      <UpdateNotice />
+    </>
+  );
+
+  function renderView() {
+    switch (view.kind) {
+      case 'loading':
+        return <div className="center muted">Loading…</div>;
+      case 'lock':
+        return <LockScreen key={view.key} initialMode={view.mode} onSignedIn={signedIn} />;
+      case 'app':
+        return (
+          <Shell
+            user={view.user}
+            onLock={() => void end('password')}
+            onSwitchUser={() => void end('pin', true)}
+            onSignOut={() => void end('password', true)}
+          />
+        );
+    }
   }
 }

@@ -52,6 +52,22 @@ export interface TevBridge {
     setConfig(patch: Partial<PrinterConfig>): Promise<PrinterConfig>;
     html(html: string, kind: 'receipt' | 'kot'): Promise<{ ok: boolean; error?: string }>;
   };
+  update: {
+    state(): Promise<UpdateState>;
+    check(): Promise<UpdateState>;
+    install(): Promise<void>;
+    onState(cb: (s: UpdateState) => void): () => void;
+  };
+}
+
+export interface UpdateState {
+  /** disabled = running from source (dev), so there is nothing to update. */
+  status: 'idle' | 'disabled' | 'checking' | 'up-to-date' | 'downloading' | 'ready' | 'error';
+  current: string;
+  version?: string;
+  percent?: number;
+  checkedAt?: string;
+  error?: string;
 }
 
 export interface PrinterInfo {
