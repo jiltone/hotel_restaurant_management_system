@@ -20,7 +20,7 @@ export async function api<T>(req: ApiRequest): Promise<T> {
 export const get = <T,>(path: string, query?: ApiRequest['query']) => api<T>({ method: 'GET', path, query });
 
 /** Mutations get a stable idempotency key per call so the main process can retry safely. */
-export const send = <T,>(method: 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown) =>
+export const send = <T,>(method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown) =>
   api<T>({ method, path, body, idempotencyKey: crypto.randomUUID() });
 
 export function errorText(e: unknown): string {

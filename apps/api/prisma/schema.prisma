@@ -424,9 +424,10 @@ model DiningTable {
 model MenuCategory {
   id             String   @id @db.Uuid
   name           String
-  kitchenStation String?  @map("kitchen_station")
-  sortOrder      Int      @default(0) @map("sort_order")
-  changeNo       BigInt   @default(dbgenerated("next_change_no()")) @map("change_no")
+  kitchenStation String?   @map("kitchen_station")
+  sortOrder      Int       @default(0) @map("sort_order")
+  archivedAt     DateTime? @map("archived_at") @db.Timestamptz
+  changeNo       BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -443,17 +444,32 @@ model MenuItem {
   isAvailable  Boolean   @default(true) @map("is_available")
   taxInclusive Boolean   @default(false) @map("tax_inclusive")
   archivedAt   DateTime? @map("archived_at") @db.Timestamptz
+  /// Set when the photo changes; clients use it to cache the image.
+  imageUpdatedAt DateTime? @map("image_updated_at") @db.Timestamptz
   version      Int       @default(1)
   changeNo     BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 
   category   MenuCategory       @relation(fields: [categoryId], references: [id])
+  image      MenuItemImage?
   modifiers  MenuItemModifier[]
   orderItems OrderItem[]
   recipe     Recipe[]
 
   @@map("menu_items")
+}
+
+/// A menu item's photo, kept apart so menu lists stay small.
+model MenuItemImage {
+  menuItemId String   @id @map("menu_item_id") @db.Uuid
+  mimeType   String   @map("mime_type")
+  data       Bytes
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+
+  @@map("menu_item_images")
 }
 
 model MenuItemModifier {
@@ -511,6 +527,7 @@ model Order {
   kots        Kot[]
 
   @@unique([businessDate, number])
+  @@index([status])
   @@map("orders")
 }
 
@@ -577,9 +594,12 @@ model Bill {
   serviceCharge  Decimal  @default(0) @map("service_charge") @db.Decimal(12, 2)
   taxes          Json     @default("{}")
   total          Decimal  @db.Decimal(12, 2)
-  status         String   @default("open") // open | paid | posted_to_room | void
-  folioId        String?  @map("folio_id") @db.Uuid
-  createdBy      String?  @map("created_by") @db.Uuid
+  status         String    @default("open") // open | paid | posted_to_room | void
+  businessDate   DateTime  @map("business_date") @db.Date
+  folioId        String?   @map("folio_id") @db.Uuid
+  closedAt       DateTime? @map("closed_at") @db.Timestamptz // paid / posted / voided
+  voidReason     String?   @map("void_reason")
+  createdBy      String?   @map("created_by") @db.Uuid
   changeNo       BigInt   @default(dbgenerated("next_change_no()")) @map("change_no")
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
@@ -588,6 +608,7 @@ model Bill {
   lines    BillOrderItem[]
   payments Payment[]
 
+  @@index([businessDate])
   @@map("bills")
 }
 

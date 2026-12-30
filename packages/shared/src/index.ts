@@ -6,6 +6,7 @@ export * from './schemas/devices';
 export * from './schemas/staff';
 export * from './schemas/settings';
 export * from './schemas/pms';
+export * from './schemas/pos';
 export * from './dates';
 export * from './schemas/common';
 export * from './api-client';

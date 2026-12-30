@@ -16,6 +16,7 @@ import { SettingsModule } from './settings/settings.module';
 import { StaffModule } from './staff/staff.module';
 import { HealthController } from './health/health.controller';
 import { PmsModule } from './pms/pms.module';
+import { PosModule } from './pos/pos.module';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { PmsModule } from './pms/pms.module';
     SettingsModule,
     StaffModule,
     PmsModule,
+    PosModule,
   ],
   controllers: [HealthController],
   providers: [

@@ -18,6 +18,13 @@ import { NewReservation } from '../pages/frontdesk/NewReservation';
 import { ReservationDetail } from '../pages/frontdesk/ReservationDetail';
 import { Guests } from '../pages/frontdesk/Guests';
 import { Housekeeping } from '../pages/frontdesk/Housekeeping';
+import { Pos } from '../pages/pos/Pos';
+import { OrderPage } from '../pages/pos/OrderPage';
+import { Kitchen } from '../pages/pos/Kitchen';
+import { Bills } from '../pages/pos/Bills';
+import { MenuSetup } from '../pages/pos/MenuSetup';
+import { printKot } from '../pages/pos/common';
+import type { KotDto } from '@tev/shared';
 import { initials } from '../pages/LockScreen';
 import { TrafficLights } from './TrafficLights';
 import { Icon } from './Icons';
@@ -27,7 +34,7 @@ interface NavItem {
   id: string;
   label: string;
   area: PermissionArea | null; // null = everyone
-  group: 'Front office' | 'Operations' | 'Admin';
+  group: 'Front office' | 'Restaurant' | 'Operations' | 'Admin';
   phase?: number;
   /** Extra visibility rule on top of the permission area. */
   visible?: (user: AuthUser) => boolean;
@@ -49,12 +56,15 @@ const NAV: NavItem[] = [
   { id: 'housekeeping', label: 'Housekeeping', area: 'housekeeping', group: 'Front office', render: () => <Housekeeping /> },
   { id: 'new-reservation', label: 'New reservation', area: 'reservations', group: 'Front office', hidden: true, parent: 'reservations', render: () => <NewReservation /> },
   { id: 'reservation', label: 'Reservation', area: 'reservations', group: 'Front office', hidden: true, parent: 'reservations', render: (u) => <ReservationDetail user={u} /> },
-  { id: 'pos', label: 'Restaurant POS', area: 'orders', group: 'Operations', phase: 3, render: () => <Placeholder title="Restaurant POS" phase={3} /> },
-  { id: 'kitchen', label: 'Kitchen display', area: 'kots', group: 'Operations', phase: 3, render: () => <Placeholder title="Kitchen display (KOT)" phase={3} /> },
+  { id: 'pos', label: 'Tables & orders', area: 'orders', group: 'Restaurant', visible: (u) => can(u.role, 'orders', 'write'), render: () => <Pos /> },
+  { id: 'order', label: 'Order', area: 'orders', group: 'Restaurant', hidden: true, parent: 'pos', render: (u) => <OrderPage user={u} /> },
+  { id: 'kitchen', label: 'Kitchen display', area: 'kots', group: 'Restaurant', render: (u) => <Kitchen user={u} /> },
+  { id: 'bills', label: 'Bills', area: 'orders', group: 'Restaurant', visible: (u) => can(u.role, 'orders', 'write'), render: (u) => <Bills user={u} /> },
   { id: 'inventory', label: 'Inventory', area: 'inventory', group: 'Operations', phase: 4, render: () => <Placeholder title="Inventory & suppliers" phase={4} /> },
   { id: 'staff', label: 'Staff', area: 'staff', group: 'Operations', render: (u) => <StaffPage user={u} /> },
   { id: 'reports', label: 'Reports', area: 'reports', group: 'Operations', phase: 6, render: () => <Placeholder title="Reports" phase={6} /> },
   { id: 'room-setup', label: 'Room setup', area: 'reservations', group: 'Admin', visible: isManager, render: () => <RoomSetup /> },
+  { id: 'menu-setup', label: 'Menu & tables', area: 'menu', group: 'Admin', visible: isManager, render: () => <MenuSetup /> },
   { id: 'users', label: 'Users', area: 'admin', group: 'Admin', render: (u) => <Users me={u} /> },
   { id: 'devices', label: 'Devices', area: 'admin', group: 'Admin', render: () => <Devices /> },
   { id: 'settings', label: 'Settings', area: 'admin', group: 'Admin', render: () => <SettingsPage /> },
@@ -63,6 +73,8 @@ const NAV: NavItem[] = [
 
 /** Realtime event types that change front-office data. */
 const PMS_EVENT = /^(reservation\.|guest\.|room\.|rooms\.|folio\.)/;
+/** …and restaurant data. */
+const POS_EVENT = /^(order\.|kot\.|bill\.|menu\.|tables\.)/;
 
 export function Shell({
   user,
@@ -80,7 +92,8 @@ export function Shell({
     [user],
   );
   const [page, setPage] = useState<{ id: string; params: NavParams }>(() => ({
-    id: items.some((i) => i.id === 'front-desk') ? 'front-desk' : 'home',
+    // Land on the screen each role works from.
+    id: ['front-desk', 'pos', 'kitchen'].find((p) => items.some((i) => i.id === p)) ?? 'home',
     params: {},
   }));
   const current = items.find((i) => i.id === page.id) ?? items[0];
@@ -94,9 +107,25 @@ export function Shell({
         if (e.type === 'settings.updated') void qc.invalidateQueries({ queryKey: ['settings'] });
         if (e.type === 'user.updated') void qc.invalidateQueries({ queryKey: ['users'] });
         if (PMS_EVENT.test(e.type)) void qc.invalidateQueries({ queryKey: ['pms'] });
+        if (POS_EVENT.test(e.type)) void qc.invalidateQueries({ queryKey: ['pos'] });
       }),
     [qc],
   );
+
+  // The terminal by the kitchen printer prints every new ticket as it arrives.
+  useEffect(() => {
+    if (!can(user.role, 'kots', 'read')) return;
+    let auto = false;
+    void window.tev.print.getConfig().then((c) => (auto = c.autoPrintKots));
+    const refresh = setInterval(() => void window.tev.print.getConfig().then((c) => (auto = c.autoPrintKots)), 10_000);
+    const off = window.tev.onEvent((e) => {
+      if (auto && e.type === 'kot.created') void printKot(e.data as KotDto).catch(() => undefined);
+    });
+    return () => {
+      clearInterval(refresh);
+      off();
+    };
+  }, [user.role]);
 
   // Ctrl+L / ⌘L locks the screen, like the Mac shortcut.
   useEffect(() => {
@@ -127,7 +156,7 @@ export function Shell({
               <div className="brand-sub">Nature Villa</div>
             </div>
           </div>
-          {(['Front office', 'Operations', 'Admin'] as const).map((group) => {
+          {(['Front office', 'Restaurant', 'Operations', 'Admin'] as const).map((group) => {
             const groupItems = items.filter((i) => i.group === group && !i.hidden);
             if (!groupItems.length) return null;
             return (

@@ -6,7 +6,8 @@ The full design is in [docs/technical-spec.md](docs/technical-spec.md).
 **Status:**
 - **Phase 1 (foundation) — done:** database schema, sign-in, roles, devices, settings, audit log, and desktop and mobile apps that sign in.
 - **Phase 2 (rooms & reservations) — done:** room types, rooms, rate plans, guests, availability, calendar, reservations (book, assign room, check-in, check-out, cancel, no-show), folios with charges, voids and payments (including foreign currency), invoices, housekeeping status and tasks, and the night audit.
-- Modules from Phase 3 onwards show as "soon" in the apps.
+- **Phase 3 (restaurant POS) — done:** menu with modifiers and sold-out, tables, dine-in, takeaway and room-service orders, kitchen tickets (KOT) and kitchen display, KOT and receipt printing, and bills (split, merge, discount, pay, charge to room, void).
+- Modules from Phase 4 onwards show as "soon" in the apps.
 
 ### Phase 2 in the desktop app
 1. An owner or manager sets up **Admin → Room setup**: room types (with a base rate), rooms, and optional rate plans for seasons and meal plans.
@@ -19,6 +20,17 @@ The full design is in [docs/technical-spec.md](docs/technical-spec.md).
    - **Guests**, **Housekeeping**.
 3. Room nights, plus service charge, SSCL and VAT from **Settings**, are posted automatically by the **night audit**. It runs after `night_audit_time`, catches up missed nights, and never posts a night twice. It also runs at check-out, and from **Room setup → Run night audit now**.
 4. Only owners and managers can void charges, record refunds, or check a guest out with a balance due. Every one of these actions goes in the audit log.
+
+### Phase 3 in the desktop app
+1. An owner or manager sets up **Admin → Menu & tables**: categories, items (price, kitchen station, tax-inclusive or not, modifiers, photo) and tables by area. Photos are shrunk to 640 px JPEG on the PC before upload and shown on the order screen's item tiles.
+2. Waiters and reception use **Restaurant → Tables & orders**:
+   - Click a free table to seat guests, or start a takeaway or a room-service order for an in-house guest.
+   - Add items (with options and notes), then **Send to kitchen**. This creates one ticket per kitchen station.
+   - Move an order to another table, void a line (a manager is needed once it was sent), or cancel the order.
+   - **Bill:** the whole order, a split by item, or several orders merged. Apply a discount (over the limit in Settings needs a manager), then take payment (cash with change, card, foreign currency) or **charge to room**. That adds a restaurant charge to the guest's folio.
+3. The kitchen uses **Restaurant → Kitchen display**: tickets turn amber after 10 minutes and red after 20. Use Start → Ready, and the floor marks them Served. Kitchen staff can mark items sold out.
+4. **Restaurant → Bills** lists the day's bills with totals for paid, charged to rooms and unpaid. Voiding a bill or refunding it needs a manager. Voiding a bill that was charged to a room also removes the folio charge.
+5. **Printing:** set it up per terminal with the **Printers** button on Tables & orders or the Kitchen display. Choose a receipt printer and a KOT printer, and the paper width (80 or 58 mm). If no printer is chosen, the Windows print dialog opens instead. Switch on **Auto-print new KOTs** on one terminal only, normally the kitchen PC; otherwise each ticket prints more than once.
 
 | Path | What it is |
 |---|---|

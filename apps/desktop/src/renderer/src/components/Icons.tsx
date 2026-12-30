@@ -12,6 +12,8 @@ const PATHS: Record<string, ReactElement> = {
   housekeeping: P('M14 3l7 7M17 6l-9 9M4 20l4-1 1-4-4 1zM10.5 12.5l1 1'),
   pos: P('M4 3.5v6a3 3 0 0 0 6 0v-6M7 3.5V20M17 3.5c-2 2-2.5 5-2.5 8h2.5V20'),
   kitchen: P('M6 11h12v8a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1zM4 11h16M9 4c0 2 1.5 2 1.5 4M13.5 4c0 2 1.5 2 1.5 4'),
+  bills: P('M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21zM9 8h6M9 11.5h6M9 15h3.5'),
+  'menu-setup': P('M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11M9 8h6'),
   inventory: P('M3 7.5 12 3l9 4.5v9L12 21l-9-4.5zM3 7.5 12 12l9-4.5M12 12v9'),
   staff: P('M12 11.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 21a7.5 7.5 0 0 1 15 0'),
   reports: P('M4 20h16M7 16.5V11M12 16.5V6M17 16.5v-8'),

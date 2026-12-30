@@ -46,6 +46,25 @@ export interface TevBridge {
     control(action: 'close' | 'minimize' | 'toggle-maximize'): Promise<void>;
     onState(cb: (s: Omit<WindowInfo, 'platform'>) => void): () => void;
   };
+  print: {
+    printers(): Promise<PrinterInfo[]>;
+    getConfig(): Promise<PrinterConfig>;
+    setConfig(patch: Partial<PrinterConfig>): Promise<PrinterConfig>;
+    html(html: string, kind: 'receipt' | 'kot'): Promise<{ ok: boolean; error?: string }>;
+  };
+}
+
+export interface PrinterInfo {
+  name: string;
+  displayName: string;
+  isDefault: boolean;
+}
+
+export interface PrinterConfig {
+  receiptPrinter: string;
+  kotPrinter: string;
+  autoPrintKots: boolean;
+  paperWidthMm: number;
 }
 
 export interface WindowInfo {

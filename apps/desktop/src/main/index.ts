@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { join } from 'node:path';
 import { Session } from './session';
+import { getPrinterConfig, listPrinters, printHtml, setPrinterConfig } from './print';
 
 // Optional separate profile (device id, saved session, API URL) — e.g. a second terminal
 // on the same PC, or a test instance. Must be set before the app is ready.
@@ -68,6 +69,11 @@ app.whenReady().then(() => {
       else win.maximize();
     }
   });
+
+  ipcMain.handle('print:printers', () => listPrinters(win));
+  ipcMain.handle('print:config-get', () => getPrinterConfig());
+  ipcMain.handle('print:config-set', (_e, patch) => setPrinterConfig(patch));
+  ipcMain.handle('print:html', (_e, { html, kind }) => printHtml(html, kind));
 
   createWindow();
   session.startHealthChecks();

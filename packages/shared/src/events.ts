@@ -17,6 +17,9 @@ export const EVENTS = {
   kotStatusChanged: 'kot.status_changed',
   billPaid: 'bill.paid',
   billPostedToRoom: 'bill.posted_to_room',
+  billUpdated: 'bill.updated', // created, discount changed, part-paid, voided
+  menuChanged: 'menu.changed', // categories / items / modifiers / availability
+  tablesChanged: 'tables.changed',
   stockBelowReorder: 'stock.below_reorder',
   approvalRequested: 'approval.requested',
   approvalResolved: 'approval.resolved',
