@@ -180,7 +180,7 @@ input::placeholder { color: var(--faint); }
   background: var(--sidebar-solid);
 }
 .brand { display: flex; gap: 10px; align-items: center; padding: 0 16px 8px; }
-.brand-logo { height: 46px; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2)); }
+.brand-logo { height: 58px; display: block; }
 .brand-name { font-weight: 700; font-size: 14px; color: var(--ink); line-height: 1.2; }
 .brand-sub { font-size: 11.5px; color: var(--muted); }
 .version-line { margin-top: auto; padding: 14px 18px 0; display: flex; gap: 8px; align-items: baseline; font-size: 11.5px; color: var(--faint); }
@@ -357,7 +357,7 @@ button.room-tile:hover { box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow)
 .invoice .muted { color: #6e6e73; }
 .invoice-head, .invoice-meta { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; }
 .invoice-brand { display: flex; align-items: center; gap: 14px; }
-.invoice-logo { height: 76px; }
+.invoice-logo { height: 90px; }
 .center-text { text-align: center; margin-top: 20px; }
 
 /* ───────── sheets (modal dialogs) & shared bits ───────── */
@@ -525,7 +525,8 @@ button.room-tile:hover { box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow)
 }
 .lock-spacer { flex: 1; }
 .lock-user { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-bottom: 8vh; width: 320px; }
-.lock-logo { height: 96px; filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.35)); }
+/* White lettering over the photo: a soft shadow keeps it readable on bright sky. */
+.lock-logo { height: 150px; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.45)) drop-shadow(0 8px 24px rgba(0, 0, 0, 0.3)); }
 .lock-avatar {
   width: 84px; height: 84px; border-radius: 50%; display: grid; place-items: center; font-size: 30px; font-weight: 600;
   background: linear-gradient(180deg, rgba(255,255,255,0.45), rgba(255,255,255,0.18)); backdrop-filter: blur(12px);

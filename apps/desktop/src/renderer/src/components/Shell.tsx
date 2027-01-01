@@ -34,7 +34,8 @@ import type { KotDto } from '@tev/shared';
 import { initials } from '../pages/LockScreen';
 import { TrafficLights } from './TrafficLights';
 import { Icon } from './Icons';
-import logo from '../assets/logo-tag.png';
+import logo from '../assets/logo.png';
+import logoLight from '../assets/logo-light.png';
 
 const GROUPS = ['Front office', 'Restaurant', 'Inventory', 'Operations', 'Admin'] as const;
 
@@ -166,7 +167,11 @@ export function Shell({
             <TrafficLights />
           </div>
           <div className="brand">
-            <img className="brand-logo" src={logo} alt="" />
+            {/* Green logo on the light sidebar; white lettering when Windows is in dark mode. */}
+            <picture>
+              <source srcSet={logoLight} media="(prefers-color-scheme: dark)" />
+              <img className="brand-logo" src={logo} alt="" />
+            </picture>
             <div>
               <div className="brand-name">Thattagala Ella</div>
               <div className="brand-sub">Nature Villa</div>

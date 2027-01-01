@@ -4,7 +4,8 @@ import type { DesktopConfig } from '../../../preload/api';
 import { TrafficLights } from '../components/TrafficLights';
 import { Icon } from '../components/Icons';
 import wallpaper from '../assets/wallpaper.jpg';
-import logo from '../assets/logo-tag.png';
+
+import logoLight from '../assets/logo-light.png';
 
 export interface LastUser {
   username: string;
@@ -154,7 +155,7 @@ export function LockScreen({ onSignedIn, initialMode = 'password' }: { onSignedI
           </>
         ) : (
           <>
-            <img className="lock-logo" src={logo} alt="Thattagala Ella Nature Villa" />
+            <img className="lock-logo" src={logoLight} alt="Thattagala Ella Nature Villa" />
             <div className="lock-sub" style={{ marginTop: 0 }}>{mode === 'server' ? 'Server settings' : 'Sign in to continue'}</div>
           </>
         )}
