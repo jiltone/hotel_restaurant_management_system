@@ -29,6 +29,8 @@ export interface TevBridge {
   config: {
     get(): Promise<DesktopConfig>;
     set(patch: Partial<Pick<DesktopConfig, 'apiUrl' | 'deviceName'>>): Promise<DesktopConfig>;
+    /** Normalises an address and checks the API's /health answers there. */
+    test(url: string): Promise<{ ok: true; apiUrl: string } | { ok: false; message: string }>;
   };
   auth: {
     session(): Promise<AuthUser | null>;

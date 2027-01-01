@@ -84,7 +84,8 @@ export function LockScreen({ onSignedIn, initialMode = 'password' }: { onSignedI
       onSignedIn(res.data);
       return;
     }
-    setError(res.message);
+    // 404/405 on sign-in means the address is not the API (e.g. a web page or the wrong port).
+    setError(res.status === 404 || res.status === 405 ? 'The server address looks wrong. Open Server below and check it.' : res.message);
     setSecret('');
     setShake(true);
     setTimeout(() => setShake(false), 450);
@@ -118,8 +119,16 @@ export function LockScreen({ onSignedIn, initialMode = 'password' }: { onSignedI
 
   async function saveServer(e: FormEvent) {
     e.preventDefault();
-    if (!cfg) return;
-    setCfg(await window.tev.config.set({ apiUrl: cfg.apiUrl, deviceName: cfg.deviceName }));
+    if (!cfg || busy) return;
+    setBusy(true);
+    setError(null);
+    const test = await window.tev.config.test(cfg.apiUrl);
+    setBusy(false);
+    if (!test.ok) {
+      setError(test.message);
+      return;
+    }
+    setCfg(await window.tev.config.set({ apiUrl: test.apiUrl, deviceName: cfg.deviceName }));
     switchMode('password');
   }
 
@@ -162,9 +171,10 @@ export function LockScreen({ onSignedIn, initialMode = 'password' }: { onSignedI
                 <input value={cfg.deviceName} onChange={(e) => setCfg({ ...cfg, deviceName: e.target.value })} />
               </label>
               <div className="small" style={{ opacity: 0.75 }}>Device ID: {cfg.deviceId}</div>
+              {error && <div className="lock-error">{error}</div>}
               <div className="row" style={{ justifyContent: 'flex-end' }}>
                 <button type="button" className="btn btn-small" onClick={() => switchMode('password')}>Cancel</button>
-                <button className="btn btn-small btn-primary">Save</button>
+                <button className="btn btn-small btn-primary" disabled={busy}>{busy ? 'Checking…' : 'Save'}</button>
               </div>
             </form>
           )

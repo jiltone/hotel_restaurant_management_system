@@ -11,6 +11,7 @@ const bridge: TevBridge = {
   config: {
     get: () => ipcRenderer.invoke('config:get'),
     set: (patch) => ipcRenderer.invoke('config:set', patch),
+    test: (url) => ipcRenderer.invoke('config:test', url),
   },
   auth: {
     session: () => ipcRenderer.invoke('auth:session'),
