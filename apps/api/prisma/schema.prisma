@@ -38,6 +38,8 @@ model Staff {
   hourlyRate    Decimal?  @map("hourly_rate") @db.Decimal(12, 2)
   monthlySalary Decimal?  @map("monthly_salary") @db.Decimal(12, 2)
   joinedOn      DateTime? @map("joined_on") @db.Date
+  /// argon2 hash of the time-clock PIN
+  clockPinHash  String?   @map("clock_pin_hash")
   archivedAt    DateTime? @map("archived_at") @db.Timestamptz
   version       Int       @default(1)
   changeNo      BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
@@ -69,6 +71,8 @@ model User {
   staff         Staff?         @relation(fields: [staffId], references: [id])
   refreshTokens RefreshToken[]
   auditEntries  AuditLog[]
+  attendanceEdits   Attendance[]       @relation("AttendanceEditor")
+  housekeepingTasks HousekeepingTask[] @relation("HousekeepingTaskCreator")
 
   @@map("users")
 }
@@ -826,7 +830,10 @@ model Attendance {
   clockIn   DateTime  @map("clock_in") @db.Timestamptz
   clockOut  DateTime? @map("clock_out") @db.Timestamptz
   deviceId  String?   @map("device_id") @db.Uuid
+  /// 'clock' (time clock) | 'manual' (added by a manager)
+  source    String    @default("clock")
   editedBy  String?   @map("edited_by") @db.Uuid
+  editedAt  DateTime? @map("edited_at") @db.Timestamptz
   note      String?
   changeNo  BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
@@ -834,6 +841,7 @@ model Attendance {
 
   staff  Staff   @relation(fields: [staffId], references: [id])
   device Device? @relation(fields: [deviceId], references: [id])
+  editor User?   @relation("AttendanceEditor", fields: [editedBy], references: [id])
 
   @@index([staffId, clockIn])
   @@map("attendance")
@@ -848,14 +856,17 @@ model HousekeepingTask {
   dueDate     DateTime  @map("due_date") @db.Date
   completedAt DateTime? @map("completed_at") @db.Timestamptz
   notes       String?
+  createdBy   String?   @map("created_by") @db.Uuid
   changeNo    BigInt    @default(dbgenerated("next_change_no()")) @map("change_no")
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 
   room     Room   @relation(fields: [roomId], references: [id])
   assignee Staff? @relation(fields: [assignedTo], references: [id])
+  creator  User?  @relation("HousekeepingTaskCreator", fields: [createdBy], references: [id])
 
   @@index([dueDate, status])
+  @@index([assignedTo])
   @@map("housekeeping_tasks")
 }
 

@@ -1,23 +1,50 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Query } from '@nestjs/common';
-import { z } from 'zod';
-import { EVENTS, isoDate } from '@tev/shared';
+import { BadRequestException, Body, Controller, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import type { HousekeepingTask, Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import {
+  createHkTaskSchema,
+  EVENTS,
+  hkTaskListSchema,
+  stayoverSchema,
+  updateHkTaskSchema,
+  type CreateHkTaskInput,
+  type HkStatus,
+  type HkTask,
+  type HkTaskListQuery,
+  type HousekeepingTaskDto,
+  type StayoverInput,
+  type UpdateHkTaskInput,
+  type UserRole,
+} from '@tev/shared';
 import { AuditService } from '../audit/audit.service';
 import type { AuthContext } from '../common/auth-context';
 import { Can, CurrentAuth } from '../common/decorators';
 import { PrismaService } from '../common/prisma.service';
 import { ZodPipe } from '../common/zod.pipe';
 import { RealtimeService } from '../realtime/realtime.service';
-import { fromDate, iso, toDate, toRoomDto } from './pms.util';
+import { fromDate, iso, toDate, toRoomDto, type Tx } from './pms.util';
 
-const TASK_STATUSES = ['pending', 'in_progress', 'done', 'inspected'] as const;
-const listQuery = z.object({ date: isoDate.optional(), status: z.enum(TASK_STATUSES).optional(), openOnly: z.enum(['true', 'false']).optional() });
-const updateTask = z.object({
-  status: z.enum(TASK_STATUSES).optional(),
-  assignedTo: z.string().uuid().nullable().optional(),
-  notes: z.string().trim().max(1000).nullable().optional(),
+const HK_AUDIENCE: UserRole[] = ['owner', 'manager', 'reception'];
+const taskInclude = { room: { select: { number: true } }, assignee: { select: { fullName: true } } } satisfies Prisma.HousekeepingTaskInclude;
+type TaskRow = HousekeepingTask & { room: { number: string }; assignee: { fullName: string } | null };
+
+const toDto = (t: TaskRow): HousekeepingTaskDto => ({
+  id: t.id,
+  roomId: t.roomId,
+  roomNumber: t.room.number,
+  task: t.task as HkTask,
+  status: t.status as HkStatus,
+  dueDate: fromDate(t.dueDate),
+  assignedTo: t.assignedTo,
+  assigneeName: t.assignee?.fullName ?? null,
+  completedAt: iso(t.completedAt),
+  notes: t.notes,
 });
 
-/** Housekeeping tasks (created automatically at check-out). Finishing a task updates the room. */
+/**
+ * Housekeeping tasks. Check-out cleans are created automatically at check-out; reception or a
+ * manager adds the rest and hands them out. Finishing a task marks the room clean/inspected.
+ */
 @Controller('housekeeping-tasks')
 export class HousekeepingController {
   constructor(
@@ -28,58 +55,131 @@ export class HousekeepingController {
 
   @Get()
   @Can('housekeeping', 'read')
-  async list(@Query(new ZodPipe(listQuery)) q: z.infer<typeof listQuery>) {
+  async list(@Query(new ZodPipe(hkTaskListSchema)) q: HkTaskListQuery): Promise<HousekeepingTaskDto[]> {
     const tasks = await this.prisma.housekeepingTask.findMany({
       where: {
         ...(q.date ? { dueDate: { lte: toDate(q.date) } } : {}),
+        ...(q.assignedTo ? { assignedTo: q.assignedTo } : {}),
         ...(q.status ? { status: q.status } : q.openOnly === 'true' ? { status: { in: ['pending', 'in_progress'] } } : {}),
       },
-      include: { room: true, assignee: true },
+      include: taskInclude,
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
-      take: 200,
+      take: 300,
     });
-    return tasks.map((t) => ({
-      id: t.id,
-      roomId: t.roomId,
-      roomNumber: t.room.number,
-      task: t.task,
-      status: t.status,
-      dueDate: fromDate(t.dueDate),
-      assignedTo: t.assignedTo,
-      assigneeName: t.assignee?.fullName ?? null,
-      completedAt: iso(t.completedAt),
-      notes: t.notes,
-    }));
+    return tasks.map(toDto);
+  }
+
+  @Post()
+  @Can('housekeeping', 'write')
+  async create(@CurrentAuth() actor: AuthContext, @Body(new ZodPipe(createHkTaskSchema)) body: CreateHkTaskInput) {
+    const dto = await this.prisma.$transaction(async (tx) => {
+      const room = await tx.room.findUnique({ where: { id: body.roomId } });
+      if (!room || room.archivedAt) throw new NotFoundException('Room not found');
+      await this.checkAssignee(tx, body.assignedTo);
+      if (body.task === 'stayover_service') {
+        const dup = await tx.housekeepingTask.findFirst({ where: { roomId: body.roomId, task: 'stayover_service', dueDate: toDate(body.dueDate) } });
+        if (dup) throw new BadRequestException(`Room ${room.number} already has a stay-over task that day`);
+      }
+      const t = await tx.housekeepingTask.create({
+        data: {
+          id: body.id ?? randomUUID(),
+          roomId: body.roomId,
+          task: body.task,
+          dueDate: toDate(body.dueDate),
+          assignedTo: body.assignedTo ?? null,
+          notes: body.notes ?? null,
+          createdBy: actor.userId,
+        },
+        include: taskInclude,
+      });
+      // A repair takes the room out of service until the task is done.
+      if (body.task === 'repair') {
+        await tx.room.update({ where: { id: room.id }, data: { housekeepingStatus: 'out_of_order', version: { increment: 1 } } });
+      }
+      const d = toDto(t);
+      await this.audit.record({ actor, action: 'housekeeping_task.create', entity: 'housekeeping_tasks', entityId: t.id, after: d }, tx);
+      return d;
+    });
+    this.announce(dto);
+    if (dto.task === 'repair') await this.roomChanged(dto.roomId);
+    return dto;
+  }
+
+  /** A stay-over service for every room with a guest staying through `date` (not arrival or departure day). */
+  @Post('stayover')
+  @Can('housekeeping', 'write')
+  @HttpCode(200)
+  async stayover(@CurrentAuth() actor: AuthContext, @Body(new ZodPipe(stayoverSchema)) body: StayoverInput) {
+    const day = toDate(body.date);
+    const result = await this.prisma.$transaction(async (tx) => {
+      const stays = await tx.reservationRoom.findMany({
+        where: { roomId: { not: null }, reservation: { status: 'checked_in' }, startDate: { lt: day }, endDate: { gt: day } },
+        select: { roomId: true },
+      });
+      const roomIds = [...new Set(stays.map((s) => s.roomId!))];
+      const existing = await tx.housekeepingTask.findMany({ where: { roomId: { in: roomIds }, task: 'stayover_service', dueDate: day }, select: { roomId: true } });
+      const have = new Set(existing.map((e) => e.roomId));
+      const todo = roomIds.filter((id) => !have.has(id));
+      if (todo.length) {
+        await tx.housekeepingTask.createMany({
+          data: todo.map((roomId) => ({ id: randomUUID(), roomId, task: 'stayover_service', dueDate: day, createdBy: actor.userId })),
+          skipDuplicates: true,
+        });
+      }
+      await this.audit.record({ actor, action: 'housekeeping_task.stayover', entity: 'housekeeping_tasks', after: { date: body.date, created: todo.length } }, tx);
+      return { created: todo.length, alreadyThere: have.size };
+    });
+    if (result.created) this.realtime.emit({ roles: HK_AUDIENCE }, EVENTS.housekeepingTasksChanged, { date: body.date });
+    return result;
   }
 
   @Patch(':id')
   @Can('housekeeping', 'write')
-  async update(
-    @CurrentAuth() actor: AuthContext,
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body(new ZodPipe(updateTask)) body: z.infer<typeof updateTask>,
-  ) {
+  async update(@CurrentAuth() actor: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(updateHkTaskSchema)) body: UpdateHkTaskInput) {
     const result = await this.prisma.$transaction(async (tx) => {
       const before = await tx.housekeepingTask.findUniqueOrThrow({ where: { id } });
+      await this.checkAssignee(tx, body.assignedTo);
       const done = body.status === 'done' || body.status === 'inspected';
       const task = await tx.housekeepingTask.update({
         where: { id },
-        data: { ...body, completedAt: done ? (before.completedAt ?? new Date()) : body.status ? null : undefined },
+        data: {
+          status: body.status,
+          assignedTo: body.assignedTo,
+          notes: body.notes,
+          dueDate: body.dueDate ? toDate(body.dueDate) : undefined,
+          completedAt: done ? (before.completedAt ?? new Date()) : body.status ? null : undefined,
+        },
+        include: taskInclude,
       });
-      let room = null;
+      let roomUpdated = false;
       if (done) {
-        room = await tx.room.update({
+        await tx.room.update({
           where: { id: task.roomId },
           data: { housekeepingStatus: body.status === 'inspected' ? 'inspected' : 'clean', version: { increment: 1 } },
-          include: { roomType: true },
         });
+        roomUpdated = true;
       }
       await this.audit.record({ actor, action: 'housekeeping_task.update', entity: 'housekeeping_tasks', entityId: id, before, after: task }, tx);
-      return { task, room };
+      return { dto: toDto(task), roomUpdated };
     });
-    if (result.room) {
-      this.realtime.emit({ roles: ['owner', 'manager', 'reception'] }, EVENTS.roomHousekeepingChanged, toRoomDto(result.room), result.room.id);
-    }
-    return { id: result.task.id, status: result.task.status };
+    this.announce(result.dto);
+    if (result.roomUpdated) await this.roomChanged(result.dto.roomId);
+    return result.dto;
+  }
+
+  private async checkAssignee(tx: Tx, staffId: string | null | undefined) {
+    if (!staffId) return;
+    const s = await tx.staff.findUnique({ where: { id: staffId } });
+    if (!s) throw new NotFoundException('Staff member not found');
+    if (s.archivedAt) throw new BadRequestException(`${s.fullName} is archived`);
+  }
+
+  private announce(t: HousekeepingTaskDto) {
+    this.realtime.emit({ roles: HK_AUDIENCE }, EVENTS.housekeepingTasksChanged, t, t.id);
+  }
+
+  private async roomChanged(roomId: string) {
+    const room = await this.prisma.room.findUniqueOrThrow({ where: { id: roomId }, include: { roomType: true } });
+    this.realtime.emit({ roles: HK_AUDIENCE }, EVENTS.roomHousekeepingChanged, toRoomDto(room), room.id);
   }
 }

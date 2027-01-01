@@ -34,20 +34,26 @@ export class AllExceptionsFilter implements ExceptionFilter {
       if (e.code === 'P2003') return { statusCode: 400, error: 'BAD_REQUEST', message: 'Referenced record does not exist' };
       // Raw Postgres errors surfaced through Prisma (e.g. exclusion / check constraints)
       const msg = e.message ?? '';
-      if (msg.includes('23P01') || msg.includes('exclusion constraint'))
-        return conflict('That room is already booked for an overlapping stay');
+      if (msg.includes('23P01') || msg.includes('exclusion constraint')) return conflict(overlapMessage(msg));
       if (msg.includes('23514') || msg.includes('check constraint'))
         return { statusCode: 400, error: 'BAD_REQUEST', message: 'A value is outside its allowed range' };
     }
     if (e instanceof Prisma.PrismaClientUnknownRequestError) {
       const msg = e.message ?? '';
       if (msg.includes('23P01') || msg.includes('exclusion constraint') || msg.includes('reservation_rooms_no_double_booking'))
-        return conflict('That room is already booked for an overlapping stay');
+        return conflict(overlapMessage(msg));
       if (msg.includes('23514') || msg.includes('check constraint'))
         return { statusCode: 400, error: 'BAD_REQUEST', message: 'A value is outside its allowed range' };
     }
     return { statusCode: 500, error: 'INTERNAL_SERVER_ERROR', message: 'Something went wrong' };
   }
+}
+
+/** Exclusion constraints, by name, to a message staff understand. */
+function overlapMessage(msg: string): string {
+  if (msg.includes('shifts_no_overlap')) return 'That person already has a shift at that time';
+  if (msg.includes('attendance_no_overlap')) return 'That overlaps another attendance record for this person';
+  return 'That room is already booked for an overlapping stay';
 }
 
 function conflict(message: string, details?: unknown): ApiError {

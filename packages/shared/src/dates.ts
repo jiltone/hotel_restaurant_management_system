@@ -16,6 +16,64 @@ export function localTime(timeZone: string, at: Date = new Date()): string {
   return new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hour12: false }).format(at);
 }
 
+/** Minutes `timeZone` is ahead of UTC at instant `at` (Asia/Colombo → 330). */
+function offsetMinutes(timeZone: string, at: Date): number {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    })
+      .formatToParts(at)
+      .map((x) => [x.type, x.value]),
+  );
+  const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+  return Math.round((asUtc - Math.floor(at.getTime() / 1000) * 1000) / 60_000);
+}
+
+/** The instant of wall-clock `time` (HH:mm) on `date` (YYYY-MM-DD) in `timeZone`. */
+export function zonedInstant(date: string, time: string, timeZone: string): Date {
+  const guess = Date.parse(`${date}T${time}:00Z`);
+  let t = guess - offsetMinutes(timeZone, new Date(guess)) * 60_000;
+  // Second pass settles DST edges (Colombo has none, but the helper stays correct).
+  t = guess - offsetMinutes(timeZone, new Date(t)) * 60_000;
+  return new Date(t);
+}
+
+/** [first day, first day of next month) for 'YYYY-MM'. */
+export function monthRange(month: string): { from: string; to: string } {
+  const [y, m] = month.split('-').map(Number);
+  const from = `${month}-01`;
+  const to = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
+  return { from, to };
+}
+
+/** Monday of the week containing `date`. */
+export function weekStart(date: string): string {
+  const dow = new Date(`${date}T00:00:00Z`).getUTCDay(); // 0 = Sunday
+  return addDays(date, dow === 0 ? -6 : 1 - dow);
+}
+
+/** Hours between two instants, 2 dp. */
+export function hoursBetween(from: Date | string, to: Date | string): number {
+  const ms = new Date(to).getTime() - new Date(from).getTime();
+  return Math.round((ms / 3_600_000) * 100) / 100;
+}
+
+/** "7.5" → "7h 30m". */
+export function formatHours(hours: number | string | null | undefined): string {
+  if (hours === null || hours === undefined || hours === '') return '—';
+  const total = Math.round(Number(hours) * 60);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return m ? `${h}h ${String(m).padStart(2, '0')}m` : `${h}h`;
+}
+
 export function addDays(date: string, days: number): string {
   return new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 }

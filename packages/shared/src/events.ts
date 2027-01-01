@@ -26,7 +26,11 @@ export const EVENTS = {
   suppliersChanged: 'suppliers.changed',
   approvalRequested: 'approval.requested',
   approvalResolved: 'approval.resolved',
-  attendanceClocked: 'attendance.clocked',
+  attendanceClocked: 'attendance.clocked', // someone clocked in or out on a time clock
+  attendanceChanged: 'attendance.changed', // a manager added, corrected or removed a record
+  shiftsChanged: 'shifts.changed',
+  staffChanged: 'staff.changed',
+  housekeepingTasksChanged: 'housekeeping.tasks_changed',
   settingsUpdated: 'settings.updated',
   userUpdated: 'user.updated',
 } as const;

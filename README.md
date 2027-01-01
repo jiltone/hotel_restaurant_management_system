@@ -8,7 +8,8 @@ The full design is in [docs/technical-spec.md](docs/technical-spec.md).
 - **Phase 2 (rooms & reservations) — done:** room types, rooms, rate plans, guests, availability, calendar, reservations (book, assign room, check-in, check-out, cancel, no-show), folios with charges, voids and payments (including foreign currency), invoices, housekeeping status and tasks, and the night audit.
 - **Phase 3 (restaurant POS) — done:** menu with modifiers and sold-out, tables, dine-in, takeaway and room-service orders, kitchen tickets (KOT) and kitchen display, KOT and receipt printing, and bills (split, merge, discount, pay, charge to room, void).
 - **Phase 4 (inventory) — done:** stock items with weighted average cost, suppliers, recipes per menu item, automatic stock deduction from kitchen tickets, wastage / housekeeping use / cash purchases / adjustments, purchase orders with partial receiving, stock counts with a tolerance, and low-stock alerts.
-- Modules from Phase 5 onwards show as "soon" in the apps.
+- **Phase 5 (staff) — done:** staff records with pay and a time-clock PIN, weekly rota, PIN time clock, attendance with manager corrections, a monthly payroll summary with service-charge shares, and housekeeping tasks you can add, assign and track.
+- Modules from Phase 6 onwards show as "soon" in the apps.
 
 ### Phase 2 in the desktop app
 1. An owner or manager sets up **Admin → Room setup**: room types (with a base rate), rooms, and optional rate plans for seasons and meal plans.
@@ -43,6 +44,15 @@ The **Inventory** group is for owners, managers and the inventory role. Kitchen 
 6. **Stock counts → New count:** enter what is on the shelf. System quantities are hidden unless you choose to show them, and items left blank are not counted. Posting sets each counted item to the counted quantity with an adjustment. Lines further off than **Settings → Stock count tolerance %** (default 2%) are flagged, and the count keeps the difference in quantity and value.
 7. **Low stock:** an item at or below its reorder level is highlighted on Stock, counted on Home, and sent as a `stock.below_reorder` event. Push notifications to the owner's phone come in Phase 6.
 8. The stock ledger (`stock_movements`) is append-only: the database refuses edits and deletes. Mistakes are corrected with a new adjustment. On-hand may go negative if the kitchen uses stock that was never booked in; the next count fixes it.
+
+### Phase 5 in the desktop app
+The **Staff** group. Owners and managers see everyone; other roles see only their own shifts and hours (their login must be linked to a staff record under Admin → Users).
+1. **Staff:** add each person with their position, joined date and pay (monthly salary or hourly rate), and give them a **time-clock PIN** of 4–6 digits. People without an app login can still clock in. **Archive** someone who has left; their records stay.
+2. **Time clock:** leave it open on a shared terminal. Staff tap their name and type their PIN; the same steps clock them in or out. After 5 wrong PINs in 10 minutes that person is locked out for a while. A clock-in older than 16 hours is shown as "never clocked out", and a manager has to fix it before that person can clock in again.
+3. **Rota:** a week per page. Click a day to add a shift, or click a shift to change or delete it. A shift that ends at or before its start time runs into the next morning. **Copy last week** copies the previous week's shifts and skips any that clash. One person can't have two shifts at the same time.
+4. **Attendance:** records for any date range, with hours, the planned shift, lateness (more than 5 minutes after the shift start) and forgotten clock-outs. Managers can correct a record or add a missed one. Every change needs a reason, is stored with the record, and goes in the audit log. Records for one person can't overlap.
+5. **Payroll:** pick a month to see, per person: days worked, hours, overtime (beyond **Settings → Overtime after**, 8 h a day by default), scheduled hours and late starts. It also shows each person's share of the month's service charge, from room folios and paid restaurant bills, split by days worked. **Export CSV** for the accountant. Records still open are flagged so you can fix them first. The app doesn't work out pay itself.
+6. **Housekeeping:** check-out cleans still appear when guests leave. **Create stay-over tasks** adds one service task per occupied room for today; running it twice does nothing. **New task** adds a deep clean or repair for any room. A repair marks the room out of order until it is fixed. Tasks can be assigned to a person and filtered by who they belong to.
 
 | Path | What it is |
 |---|---|

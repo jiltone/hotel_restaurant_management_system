@@ -11,7 +11,11 @@ import { Devices } from '../pages/admin/Devices';
 import { SettingsPage } from '../pages/admin/Settings';
 import { AuditLog } from '../pages/admin/AuditLog';
 import { RoomSetup } from '../pages/admin/RoomSetup';
-import { StaffPage } from '../pages/Staff';
+import { StaffPage } from '../pages/staff/StaffPage';
+import { TimeClock } from '../pages/staff/TimeClock';
+import { Rota } from '../pages/staff/Rota';
+import { Attendance } from '../pages/staff/Attendance';
+import { Payroll } from '../pages/staff/Payroll';
 import { FrontDesk } from '../pages/frontdesk/FrontDesk';
 import { Calendar } from '../pages/frontdesk/Calendar';
 import { Reservations } from '../pages/frontdesk/Reservations';
@@ -37,7 +41,7 @@ import { Icon } from './Icons';
 import logo from '../assets/logo.png';
 import logoLight from '../assets/logo-light.png';
 
-const GROUPS = ['Front office', 'Restaurant', 'Inventory', 'Operations', 'Admin'] as const;
+const GROUPS = ['Front office', 'Restaurant', 'Inventory', 'Staff', 'Operations', 'Admin'] as const;
 
 interface NavItem {
   id: string;
@@ -75,7 +79,11 @@ const NAV: NavItem[] = [
   { id: 'stock-count-new', label: 'New stock count', area: 'inventory', group: 'Inventory', hidden: true, parent: 'stock-counts', visible: (u) => can(u.role, 'inventory', 'write'), render: () => <NewStockCount /> },
   { id: 'recipes', label: 'Recipes', area: 'inventory', group: 'Inventory', render: (u) => <Recipes user={u} /> },
   { id: 'suppliers', label: 'Suppliers', area: 'inventory', group: 'Inventory', render: (u) => <Suppliers user={u} /> },
-  { id: 'staff', label: 'Staff', area: 'staff', group: 'Operations', render: (u) => <StaffPage user={u} /> },
+  { id: 'time-clock', label: 'Time clock', area: 'staff', group: 'Staff', render: () => <TimeClock /> },
+  { id: 'rota', label: 'Rota', area: 'staff', group: 'Staff', render: (u) => <Rota user={u} /> },
+  { id: 'attendance', label: 'Attendance', area: 'staff', group: 'Staff', render: (u) => <Attendance user={u} /> },
+  { id: 'payroll', label: 'Payroll', area: 'staff', group: 'Staff', visible: isManager, render: () => <Payroll /> },
+  { id: 'staff', label: 'Staff', area: 'staff', group: 'Staff', render: (u) => <StaffPage user={u} /> },
   { id: 'reports', label: 'Reports', area: 'reports', group: 'Operations', phase: 6, render: () => <Placeholder title="Reports" phase={6} /> },
   { id: 'room-setup', label: 'Room setup', area: 'reservations', group: 'Admin', visible: isManager, render: () => <RoomSetup /> },
   { id: 'menu-setup', label: 'Menu & tables', area: 'menu', group: 'Admin', visible: isManager, render: () => <MenuSetup /> },
@@ -91,6 +99,8 @@ const PMS_EVENT = /^(reservation\.|guest\.|room\.|rooms\.|folio\.)/;
 const POS_EVENT = /^(order\.|kot\.|bill\.|menu\.|tables\.)/;
 /** …and inventory (menu changes alter the recipe list). */
 const INV_EVENT = /^(stock\.|purchase_order\.|suppliers\.|menu\.)/;
+/** …and staff, rota and attendance. */
+const STAFF_EVENT = /^(staff\.|shifts\.|attendance\.)/;
 
 export function Shell({
   user,
@@ -125,6 +135,8 @@ export function Shell({
         if (PMS_EVENT.test(e.type)) void qc.invalidateQueries({ queryKey: ['pms'] });
         if (POS_EVENT.test(e.type)) void qc.invalidateQueries({ queryKey: ['pos'] });
         if (INV_EVENT.test(e.type)) void qc.invalidateQueries({ queryKey: ['inv'] });
+        if (STAFF_EVENT.test(e.type)) void qc.invalidateQueries({ queryKey: ['staff'] });
+        if (e.type.startsWith('housekeeping.')) void qc.invalidateQueries({ queryKey: ['pms'] });
       }),
     [qc],
   );
